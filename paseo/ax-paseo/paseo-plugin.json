@@ -1,0 +1,5 @@
+{
+  "id": "ax-paseo",
+  "name": "AX 하네스",
+  "requirements": { "paseo": ">=0.19.2" }
+}

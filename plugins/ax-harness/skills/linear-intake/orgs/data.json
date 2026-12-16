@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "org": "data",
+  "title": "DATA 챕터",
+  "source": "space-harness linear-intake (데이터 챕터 하네스)",
+  "teams": ["DAT"],
+  "search": { "all_states": true, "keywords": "제목에서 2~3개 (테이블명·도메인어·채널명)", "max_candidates": 5 },
+  "required_fields": [
+    { "field": "Work Type", "kind": "label_group", "group": "Work Type", "options": ["Pj", "Pod", "Chapter", "Squad"] },
+    { "field": "From", "kind": "label_group", "group": "From", "extra_labels": ["From: Maro", "From: CX", "From: Growth Marketing"] },
+    { "field": "Estimate", "kind": "estimate", "options": [1, 2, 3, 5, 8], "decider": "assignee" },
+    { "field": "Assignee", "kind": "assignee", "default": "me" }
+  ],
+  "classification_authority": "Chapter Lead",
+  "start_status": "In Progress",
+  "gates": ["prod DDL", "DAG 배포", "대량 BigQuery 스캔", "IAM 변경", "외부 발송"],
+  "verify_examples": ["dry_run 스캔량", "dbt build / dbt test", "게이트 테이블 0행", "원천 고유 건수 vs 결과 건수"]
+}

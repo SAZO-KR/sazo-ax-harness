@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "note": "원천 연결 카탈로그. 플러그인은 연결을 들고 있지 않고 가리키기만 한다. 항목마다 어디서 연결하는지와 연결됐는지 확인하는 법을 적는다. rules 는 연결됐을 때 세션 지시문에 들어가는 사용 규칙, confirm_tools 는 실행 전 사용자 확인 창을 띄우는 도구(이름 끝부분). 둘 다 ax-harness 모드(Code 탭·CLI)가 강제하고, 모드가 없는 화면(채팅·Cowork)에서는 connection-status 스킬이 안내한다. 개인 추가분은 ~/.claude/ax-harness/connectors.json — 규칙을 더할 수만 있고 뺄 수 없다. signature 는 그 커넥터만 가진 도구 이름이다. Desktop Code 탭은 계정 커넥터 서버 이름을 UUID 로 주므로 이름(tool_match)이 안 맞으면 도구로 찾는다.",
+  "states": {
+    "connected": "연결됨 — 읽기 호출이 성공",
+    "auth_needed": "인증 필요 — 도구는 보이지만 호출이 인증 오류",
+    "permission_needed": "권한 필요 — 로그인은 됐지만 조직 그룹이 없어 도구가 안 보임",
+    "not_configured": "미설정 — 이 표면에 도구가 없음",
+    "unsupported": "이 표면에서는 확인 불가 (예: 웹 채팅에서 CLI 확인)"
+  },
+  "sources": [
+    {
+      "id": "hindsight-via-litellm",
+      "name": "Sazo MCP (사내 메모리 · 업무 도구)",
+      "layer": "기억",
+      "required": true,
+      "tool_match": [
+        "litellm"
+      ],
+      "memory_tool_match": [
+        "hindsight",
+        "recall",
+        "list_banks"
+      ],
+      "probe": {
+        "tool": "list_banks / recall",
+        "args": {
+          "_note": "회사·부서는 list_banks, 개인은 list_banks 가 없어 recall(bank_id 없이)"
+        },
+        "expect": "bank 목록 또는 오류 없는 recall 응답"
+      },
+      "stages": [
+        {
+          "stage": 1,
+          "name": "LiteLLM 커넥터 추가 · 로그인",
+          "fail_signal": "hindsight 계열 도구도, 이름에 litellm 이 든 서버도 없음",
+          "fix": "Claude 앱 Customize > Connectors > 커스텀 커넥터 추가 → https://litellm.internal.sazo.kr/mcp/proxy → 연결 → 회사 Google 계정"
+        },
+        {
+          "stage": 2,
+          "name": "LiteLLM 팀 가입",
+          "fail_signal": "LiteLLM 연결 화면에 MCP 서버가 하나도 없음, 또는 커넥터는 연결됐는데 도구가 0개",
+          "fix": "Keycloak 3단계 그룹(예: /COMPANY/SAZO/DEV)에 계정을 넣어 달라고 DevOps 담당에게 요청 → 커넥터 다시 연결",
+          "request_template": "Keycloak 에서 제 계정(<이메일>)을 /COMPANY/SAZO/<챕터> 그룹에 넣어 주세요. 지금 2단계 그룹에만 있어 LiteLLM 팀이 없고 MCP 서버가 0개로 보입니다."
+        },
+        {
+          "stage": 3,
+          "name": "서버별 연결",
+          "fail_signal": "hindsight 도구는 보이는데 호출이 인증·연결 오류, 또는 hindsight 도구가 계층 일부만 보임",
+          "fix": "커넥터 연결 화면(LiteLLM)에서 hindsight_personal · hindsight_org (권한이 있으면 hindsight_sensitive 도) 를 각각 Connect → Finish connecting. 나중에 바꾸려면 Customize > Connectors 에서 이 커넥터를 다시 연결"
+        }
+      ],
+      "connect": {
+        "claude_app": "Customize > Connectors > 커스텀 커넥터 추가: https://litellm.internal.sazo.kr/mcp/proxy → 연결 → 회사 계정 로그인 → 연결 화면에서 hindsight 서버들 Connect → Finish connecting",
+        "claude_code": "Claude 앱에서 커넥터를 추가하면 같은 계정으로 로그인한 Claude Code 에도 'claude.ai <이름>' 으로 보인다"
+      },
+      "why": "회사·부서·개인 기억 찾기와 남기기의 유일한 입구",
+      "status_command": "claude mcp list (claude.ai 커넥터 줄)",
+      "signature": [
+        "list_banks",
+        "recall"
+      ],
+      "link": "https://claude.ai/settings/connectors"
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "layer": "L3 일감",
+      "required": true,
+      "tool_match": [
+        "Linear",
+        "linear"
+      ],
+      "probe": {
+        "tool": "list_teams",
+        "args": {},
+        "expect": "팀 목록"
+      },
+      "connect": {
+        "claude_app": "LiteLLM 커넥터 연결 화면(또는 https://litellm.internal.sazo.kr/ui/ 의 MCP Servers)에서 linear Connect",
+        "claude_code": "Claude 앱에서 LiteLLM 커넥터에 연결하면 Claude Code 에도 따라온다. 도구가 안 보이면 /mcp 에서 claude.ai Sazo MCP 재연결"
+      },
+      "why": "일감 연결 · 상태 · 시간 추적",
+      "rules": [
+        "이슈를 새로 만들거나 필수 필드를 채울 때는 ax-harness:linear-intake 절차를 따른다 (유사 이슈 확인 → 필드 질문 → 요약 확인 → 한 번에 저장).",
+        "알림이 가는 멘션은 사용자가 요청할 때만 쓴다."
+      ],
+      "confirm_tools": [],
+      "link": "https://claude.ai/settings/connectors",
+      "signature": [
+        "list_teams",
+        "save_issue"
+      ],
+      "via": "LiteLLM 커넥터 경유 권장. claude.ai 기본 커넥터와 둘 다 켜면 같은 도구가 두 벌이 된다"
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "layer": "L3 소통",
+      "required": true,
+      "tool_match": [
+        "Slack",
+        "slack"
+      ],
+      "probe": {
+        "tool": "slack_read_user_profile",
+        "args": {},
+        "expect": "내 프로필",
+        "fallback": "도구가 보이면 연결됨으로 보고, 인자가 필요해 호출을 못 하면 '도구 확인만' 으로 표시"
+      },
+      "connect": {
+        "claude_app": "LiteLLM 커넥터 연결 화면(또는 https://litellm.internal.sazo.kr/ui/ 의 MCP Servers)에서 slack Connect",
+        "claude_code": "Claude 앱에서 LiteLLM 커넥터에 연결하면 Claude Code 에도 따라온다. 도구가 안 보이면 /mcp 에서 claude.ai Sazo MCP 재연결"
+      },
+      "why": "멘션 · DM 수집, 답장 초안",
+      "rules": [
+        "받는 곳·본문은 보내기 직전 확인 창에서 사용자가 본다. 대화로 따로 확인받지 않는다.",
+        "사용자가 지정하지 않은 채널에는 보내지 않는다."
+      ],
+      "confirm_tools": [
+        "slack_send_message",
+        "slack_schedule_message"
+      ],
+      "link": "https://claude.ai/settings/connectors",
+      "signature": [
+        "slack_send_message"
+      ],
+      "via": "LiteLLM 커넥터 경유 권장. claude.ai 기본 커넥터와 둘 다 켜면 같은 도구가 두 벌이 된다"
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "layer": "L3 소통 · L4 싱크 대상",
+      "required": false,
+      "tool_match": [
+        "Notion",
+        "notion"
+      ],
+      "probe": {
+        "tool": "notion-get-self",
+        "args": {},
+        "expect": "내 Notion 사용자 정보"
+      },
+      "connect": {
+        "claude_app": "LiteLLM 커넥터 연결 화면(또는 https://litellm.internal.sazo.kr/ui/ 의 MCP Servers)에서 notion Connect",
+        "claude_code": "Claude 앱에서 LiteLLM 커넥터에 연결하면 Claude Code 에도 따라온다. 도구가 안 보이면 /mcp 에서 claude.ai Sazo MCP 재연결"
+      },
+      "why": "노션 문서 조회",
+      "rules": [
+        "저장 위치를 말하지 않으면 개인 비공개 초안으로 만든다.",
+        "페이지 삭제·이동은 실행 직전 확인 창에서 사용자가 고른다. 대화로 따로 확인받지 않는다."
+      ],
+      "confirm_tools": [
+        "notion-delete-pages",
+        "notion-move-pages"
+      ],
+      "link": "https://claude.ai/settings/connectors",
+      "signature": [
+        "notion-fetch"
+      ],
+      "via": "LiteLLM 커넥터 경유 권장. claude.ai 기본 커넥터와 둘 다 켜면 같은 도구가 두 벌이 된다"
+    },
+    {
+      "id": "gmail",
+      "name": "Gmail",
+      "layer": "L3 소통",
+      "required": false,
+      "tool_match": [
+        "Gmail",
+        "gmail"
+      ],
+      "probe": {
+        "tool": null,
+        "args": {},
+        "expect": "도구 존재 여부만 확인"
+      },
+      "connect": {
+        "claude_app": "Settings > Connectors 에서 Gmail 연결 (회사 메일이 Google Workspace 일 때)"
+      },
+      "why": "메일 수집, 답장 초안. 메일 경로는 아직 미결",
+      "rules": [
+        "메일은 초안까지만 만든다. 보내는 것은 사용자가 직접 한다."
+      ],
+      "confirm_tools": [],
+      "link": "https://claude.ai/settings/connectors"
+    },
+    {
+      "id": "github",
+      "name": "GitHub (CLI)",
+      "layer": "L1 실행",
+      "required": false,
+      "surface": "claude_code",
+      "probe": {
+        "command": "gh auth status",
+        "expect": "Logged in"
+      },
+      "connect": {
+        "claude_code": "터미널에서 gh auth login 후 gh auth setup-git"
+      },
+      "why": "PR · 레포 작업, 사설 마켓플레이스 업데이트"
+    }
+  ],
+  "gateway_servers": {
+    "hindsight_personal": "개인 메모리",
+    "hindsight_org": "전사·부서 메모리",
+    "hindsight_sensitive": "민감 메모리",
+    "linear": "Linear",
+    "notion": "Notion",
+    "slack": "Slack",
+    "github": "GitHub",
+    "bigquery": "BigQuery",
+    "metabase": "Metabase",
+    "sazo_pulse": "SAZO Pulse",
+    "firecrawl": "Firecrawl",
+    "skillhub": "SkillHub"
+  }
+}

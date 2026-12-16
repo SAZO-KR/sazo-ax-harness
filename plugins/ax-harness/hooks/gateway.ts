@@ -1,0 +1,115 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+
+import type { GatewayState } from '../types'
+import { mcpJson } from './widgets'
+
+// Sazo MCP(LiteLLM 게이트웨이) /mcp/proxy 주소: 하위 서버 도구 320개를 이름으로 내놓지 않고
+// search_tools · get_tool_schema · call_tool 세 개만 내놓는다 (2026-12-16 실측).
+// - search_tools {query} → [{tool_id, name, description, score}] 최대 5개. 정확한 이름으로 찾으면 그 도구가 1순위
+// - call_tool {tool_id, arguments}. tool_id 는 알 수 없는 문자열(세션이 바뀌어도 같았다). 이름을 넣으면 거절
+// - 로그인 안 한 하위 서버의 도구는 검색에 안 나온다 → 이름 앞부분(<하위서버>-)으로 연결 여부를 본다
+// 하네스는 찾은 이름 ↔ id 를 세션 상태에 모아, 연결 판정 · 위젯 호출 · 실행 전 확인에 쓴다.
+
+export const gateway = atom({ plugin: 'ax-harness', key: 'gateway' } as const, { ids: {} } as GatewayState, { shape: 'gateway-1' })
+
+export type Hit = { tool_id: string; name: string }
+
+const PROXY_TOOLS = ['search_tools', 'call_tool']
+
+/** 프록시 게이트웨이 서버의 도구 이름 쪽 표기(mcp__<여기>__call_tool). 없으면 undefined */
+export function proxyKey(toolNames: string[]): string | undefined {
+  const by = new Map<string, Set<string>>()
+  for (const n of toolNames) {
+    const m = /^mcp__(.+?)__(.+)$/.exec(n)
+    if (!m) continue
+    if (!by.has(m[1]!)) by.set(m[1]!, new Set())
+    by.get(m[1]!)!.add(m[2]!)
+  }
+  for (const [key, own] of by) if (PROXY_TOOLS.every(t => own.has(t))) return key
+  return undefined
+}
+
+/** 서버 이름(표면마다 "claude.ai Sazo MCP" · UUID · 도구 표기)이 프록시 서버를 가리키는가 */
+export function sameServer(name: string, key: string): boolean {
+  const n = name.toLowerCase()
+  const k = key.toLowerCase()
+  return n === k || n.replace(/[^a-z0-9_-]/g, '_') === k
+}
+
+/** search_tools 결과에서 {tool_id, name} 만 */
+export function parseHits(json: unknown): Hit[] {
+  const list = Array.isArray(json) ? json : ((json as { results?: unknown; tools?: unknown } | null)?.results ?? (json as { tools?: unknown } | null)?.tools)
+  if (!Array.isArray(list)) return []
+  return list.filter((h): h is Hit => !!h && typeof (h as Hit).tool_id === 'string' && typeof (h as Hit).name === 'string')
+    .map(h => ({ tool_id: h.tool_id, name: h.name }))
+}
+
+/** 모델이 부른 search_tools 의 결과(본문 텍스트 · MCP 블록 · 값)에서 찾은 도구 */
+export function hitsFromResult(r: { text?: unknown; result?: unknown }): Hit[] {
+  const tryJson = (t: string): unknown => { try { return JSON.parse(t) } catch { return null } }
+  if (typeof r.text === 'string') return parseHits(tryJson(r.text))
+  const v = r.result
+  if (typeof v === 'string') return parseHits(tryJson(v))
+  if (Array.isArray(v) && v.every(b => b && typeof b === 'object' && (b as { type?: unknown }).type === 'text')) {
+    return parseHits(tryJson(v.map(b => (b as { text: string }).text).join('')))
+  }
+  return parseHits(v)
+}
+
+export async function remember($: EngineInterface, hits: Hit[]): Promise<void> {
+  if (hits.length === 0) return
+  await update($, gateway, s => {
+    const ids = { ...s.ids }
+    for (const h of hits) ids[h.name] = h.tool_id
+    return { ...s, ids }
+  })
+}
+
+export async function gatewayState($: EngineInterface): Promise<GatewayState> {
+  return read($, gateway)
+}
+
+/** id → 이름 (실행 전 확인용) */
+export async function nameOfId($: EngineInterface, id: string): Promise<string | undefined> {
+  const { ids } = await read($, gateway)
+  return Object.keys(ids).find(n => ids[n] === id)
+}
+
+async function search($: EngineInterface, key: string, query: string): Promise<Hit[]> {
+  const r = await $.mcp.call(key, 'search_tools', { query })
+  if (r.isError) return []
+  const hits = parseHits(mcpJson(r as { content: unknown[]; structuredContent?: unknown }))
+  await remember($, hits)
+  return hits
+}
+
+/** 이름 → tool_id. 모으지 않았으면 이름으로 찾는다 */
+export async function idFor($: EngineInterface, key: string, name: string): Promise<string | undefined> {
+  const known = (await read($, gateway)).ids[name]
+  if (known) return known
+  return (await search($, key, name)).find(h => h.name === name)?.tool_id
+}
+
+/** 이름으로 하위 서버 도구 부르기 */
+export async function callVia($: EngineInterface, key: string, name: string, args: Record<string, unknown>) {
+  const id = await idFor($, key, name)
+  if (!id) throw new Error(`${name} 도구를 찾지 못했습니다 (연결 안 된 하위 서버일 수 있음)`)
+  return $.mcp.call(key, 'call_tool', { tool_id: id, arguments: args })
+}
+
+/**
+ * 하네스가 판정 · 호출에 쓰는 이름과 하위 서버들을 미리 찾아 둔다.
+ * names: 정확한 도구 이름(예: linear-list_issues), subs: 하위 서버 키(예: metabase) — 그 이름으로 찾아 앞부분이 맞는 게 나오면 연결됨
+ */
+let running: Promise<void> | null = null
+export function discover($: EngineInterface, key: string, names: string[], subs: string[]): Promise<void> {
+  if (running) return running
+  running = (async () => {
+    const before = (await read($, gateway)).ids
+    const queries = [...new Set([...names.filter(n => !before[n]), ...subs])]
+    await Promise.all(queries.map(q => search($, key, q).catch(() => [] as Hit[])))
+    await update($, gateway, s => ({ ...s, key, at: Date.now() }))
+  })().finally(() => { running = null })
+  return running
+}

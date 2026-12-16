@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "display": { "status": true, "band": true, "pane": true },
+  "widgets": [
+    { "id": "linear-now", "use": "linear-now", "kind": "linear-now", "order": 1, "place": ["pane", "band"] },
+    { "id": "linear-cycle", "use": "linear-cycle", "kind": "linear-cycle", "order": 2 },
+    { "id": "memory", "use": "memory", "kind": "memory", "order": 3, "collapsed": true },
+    {
+      "id": "commits-7d",
+      "title": "최근 7일 커밋 (레포별)",
+      "kind": "bars",
+      "command": ["sh", "-c", "~/.claude/ax-harness/widgets/commits-7d.sh"],
+      "order": 4,
+      "place": ["pane"]
+    }
+  ]
+}

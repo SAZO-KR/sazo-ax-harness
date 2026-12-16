@@ -1,0 +1,14 @@
+{
+  "name": "sazo",
+  "description": "SAZO 사내 Claude 플러그인 마켓플레이스",
+  "owner": {
+    "name": "SAZO"
+  },
+  "plugins": [
+    {
+      "name": "ax-harness",
+      "source": "./plugins/ax-harness",
+      "description": "AX 하네스 본체: 사내 기억(Hindsight) 연결, 기억 찾기·남기기, 연결 상태 점검"
+    }
+  ]
+}

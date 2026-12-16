@@ -1,0 +1,81 @@
+{
+  "version": 2,
+  "note": "bank 안내. 합치는 입구가 생기면 서버로 옮긴다. 실제로 볼 수 있는지는 list_banks 결과가 우선한다",
+  "file_memory": "local_only",
+  "default_recall": [
+    "personal",
+    "company",
+    "department"
+  ],
+  "tiers": {
+    "personal": {
+      "server_match": "hindsight_personal",
+      "bank": "bank_id 를 빼고 부른다. 서버가 로그인 계정의 bank 로 보낸다. 이 계층엔 list_banks 가 없다",
+      "probe": "recall (bank_id 없이) — 오류가 없으면 연결됨",
+      "has": "내 작업 맥락, 결정 이유, 진행 상황",
+      "use_when": "내가 전에 정한 것, 하던 일, 내 선호",
+      "write": "free"
+    },
+    "company": {
+      "server_match": "hindsight_org",
+      "bank": "sazo",
+      "has": "전사 규칙, 정책, 조직(스쿼드·챕터·무역 경로), 공통 용어",
+      "use_when": "회사 차원 정책, 여러 조직에 걸친 일",
+      "write": "never",
+      "write_scope": "노션 동기화로만 채운다. 부서 태그가 없는 페이지가 여기로 온다(준비 중)"
+    },
+    "department": {
+      "server_match": "hindsight_org",
+      "bank": "list_banks 에는 내가 볼 수 있는 챕터 bank 만 나온다(보통 내 챕터 하나, 회사 bank sazo 는 빼고 본다). 그 bank 를 쓴다",
+      "write": "never",
+      "write_scope": "지금은 직접 쓰지 않는다. 회사 노션 워크스페이스 동기화가 부서 태그 붙은 페이지를 그 챕터 bank 로 넣는다(준비 중). 그 전까지 비어 있을 수 있다",
+      "banks": {
+        "dev": {
+          "has": "서브도메인 소유, 아키텍처·기술 결정, 런북, 장애",
+          "use_when": "개발 규약, 서비스 운영, 장애 이력"
+        },
+        "operations": {
+          "has": "운영 챕터 규칙·절차(CS-CX, 물류, 구매)",
+          "use_when": "CS·물류·구매 절차"
+        },
+        "product": {
+          "has": "제품 챕터 규칙·결정",
+          "use_when": "기획·제품 결정"
+        },
+        "marketing": {
+          "has": "마케팅 챕터 규칙·결정",
+          "use_when": "마케팅 정책·캠페인"
+        },
+        "corporate": {
+          "has": "경영지원 챕터 규칙·결정",
+          "use_when": "인사·재무·총무"
+        },
+        "strategy": {
+          "has": "전략 챕터 규칙·결정",
+          "use_when": "사업 전략"
+        },
+        "c-suite": {
+          "has": "경영진 결정·우선순위",
+          "use_when": "경영진 결정 확인"
+        }
+      }
+    },
+    "sensitive": {
+      "server_match": "hindsight_sensitive",
+      "bank": "권한 있는 bank",
+      "has": "인가된 그룹만 보는 민감 기억(예: 리더십)",
+      "use_when": "사용자가 민감 기억을 찾으라고 할 때만. list_banks 에 보이는 bank 만 쓴다",
+      "write": "never"
+    }
+  },
+  "recall_tips": {
+    "cross_language": "한·일·영 질의가 서로의 기억을 찾는다 (실측 06)",
+    "noise": "결과는 무관한 것도 딸려 온다. final 은 순위값이라 관련성은 내용을 읽고 판단한다. world·observation 중복은 하나로 묶는다"
+  },
+  "knowledge_banks": {
+    "match": "-kb 로 끝나는 bank (sazo-kb, <챕터>-kb)",
+    "read": "필요할 때 search_knowledge_bank 계열 도구로",
+    "write": "never",
+    "why": "노션 페이지에 지식 태그를 붙이면 동기화가 지식 bank 로 넣는다(준비 중). 계약서·근로 규칙처럼 바뀌지 않는 문서 자리"
+  }
+}
