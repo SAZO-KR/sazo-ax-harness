@@ -6,7 +6,7 @@ import { registerIssueMode } from './issue-mode'
 import { registerSecret, registerSecretTools, SECRET_SECTION } from './secret'
 import { allToolNames, attention, callMcp, card, ensureDiscovered, login, setTab as setTabTo, connectorsSection, currentTab, loadRows, loadTools, paneState, registerSettings, renderTab, renderTabs, resolveServerName, patchPane, serverForConnector, toggle } from './settings'
 import { CATALOG } from './catalog'
-import { gatewayState, proxyKey, restoreIds, sameServer } from './gateway'
+import { gatewayState, lookup, proxyKey, restoreIds, sameServer } from './gateway'
 import { applyEdit, keyOf, linearCycle, linearInbox, linearNow, linearTeam, mcpJson, resolveWidgets, toV2 } from './widgets'
 import type { Edit, LinearCycle, LinearIssue, LinearNotification } from './widgets'
 
@@ -44,7 +44,13 @@ async function memoryLine($: EngineInterface): Promise<string> {
   const gateway = servers.find(s => s.name.toLowerCase().includes('litellm') || /sazo mcp/i.test(s.name) || (key && sameServer(s.name, key)))
   if (!gateway) return key ? '기억: 연결 중' : '기억: 커넥터 추가 필요'
   if (key && !(await gatewayState($)).at) return '기억: 연결 중'
-  if (key) return '기억: 3단계 · LiteLLM 에서 hindsight Connect 필요'
+  if (key) {
+    // 처음 찾을 때 검색이 실패했을 수 있다 → 3단계라 말하기 전에 지금 한 번 더 찾아 본다
+    const found = await lookup($, key, 'hindsight_personal-recall')
+    if (found === 'found') return `기억: 연결됨 · 도구 ${(await allToolNames($)).filter(n => /hindsight/i.test(n)).length}`
+    if (found === 'error') return '기억: 연결 확인 실패 · 새로고침'
+    return '기억: 3단계 · LiteLLM 에서 hindsight Connect 필요'
+  }
   if (gateway.state === 'needs-auth') return '기억: 1단계 · 로그인 필요'
   if (gateway.state === 'pending') return '기억: 연결 중'
   if (gateway.state === 'failed') return '기억: 연결 실패'
