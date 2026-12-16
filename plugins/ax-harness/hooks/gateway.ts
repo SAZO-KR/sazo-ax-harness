@@ -57,13 +57,35 @@ export function hitsFromResult(r: { text?: unknown; result?: unknown }): Hit[] {
   return parseHits(v)
 }
 
+const STORE_IDS = 'gateway-ids'
+
 export async function remember($: EngineInterface, hits: Hit[]): Promise<void> {
   if (hits.length === 0) return
+  let ids: Record<string, string> = {}
   await update($, gateway, s => {
-    const ids = { ...s.ids }
+    ids = { ...s.ids }
     for (const h of hits) ids[h.name] = h.tool_id
     return { ...s, ids }
   })
+  // 새 세션이 찾는 단계를 건너뛰게 세션 사이에 둔다 (실패해도 이번 세션은 그대로)
+  await $.store.set(STORE_IDS, ids).catch(() => undefined)
+}
+
+/** 지난 세션에 찾아 둔 이름 → ID 를 불러온다 */
+export async function restoreIds($: EngineInterface): Promise<void> {
+  const saved = await $.store.get(STORE_IDS).catch(() => undefined)
+  if (!saved || typeof saved !== 'object') return
+  await update($, gateway, s => ({ ...s, ids: { ...(saved as Record<string, string>), ...s.ids } }))
+}
+
+async function forget($: EngineInterface, name: string): Promise<void> {
+  let ids: Record<string, string> = {}
+  await update($, gateway, s => {
+    ids = { ...s.ids }
+    delete ids[name]
+    return { ...s, ids }
+  })
+  await $.store.set(STORE_IDS, ids).catch(() => undefined)
 }
 
 export async function gatewayState($: EngineInterface): Promise<GatewayState> {
@@ -95,7 +117,15 @@ export async function idFor($: EngineInterface, key: string, name: string): Prom
 export async function callVia($: EngineInterface, key: string, name: string, args: Record<string, unknown>) {
   const id = await idFor($, key, name)
   if (!id) throw new Error(`${name} 도구를 찾지 못했습니다 (연결 안 된 하위 서버일 수 있음)`)
-  return $.mcp.call(key, 'call_tool', { tool_id: id, arguments: args })
+  const r = await $.mcp.call(key, 'call_tool', { tool_id: id, arguments: args })
+  // 저장해 둔 ID 가 낡았으면(게이트웨이 쪽 변경) 지우고 한 번만 다시 찾는다
+  if (r.isError && /unknown or unauthorized tool_id/i.test(JSON.stringify(r.content ?? ''))) {
+    await forget($, name)
+    const again = await idFor($, key, name)
+    if (!again) throw new Error(`${name} 도구를 찾지 못했습니다 (연결 안 된 하위 서버일 수 있음)`)
+    return $.mcp.call(key, 'call_tool', { tool_id: again, arguments: args })
+  }
+  return r
 }
 
 /**

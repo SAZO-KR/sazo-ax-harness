@@ -1,5 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
+/** 화면 갱신은 세션 시작을 막지 않고 뒤에서 돈다 → 끝날 때까지 기다린다 */
+const settled = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 5)) }
+
 // 엔진 자리에 선 훅들: 세션 상태를 흉내 낸다.
 // 지금 기준 계정 상태 = litellm 연결됨 · hindsight 도구 0개 (2단계).
 function stubEngine(
@@ -16,6 +19,7 @@ function stubEngine(
     if (String(e.path).endsWith('banks.json')) {
       return { value: JSON.stringify({ tiers: { company: { server_match: 'hindsight_org', bank: 'sazo', use_when: '전사 정책', write: 'never' }, sensitive: { server_match: 'hindsight_sensitive', bank: '권한 있는 bank', write: 'never' } } }) }
     }
+    if (String(e.path) in written) return { value: written[String(e.path)]! }
     throw new Error('ENOENT')
   })
   on('fs.write', (_, e) => {
@@ -43,6 +47,7 @@ function stubEngine(
   on('command.register', () => ({ value: { command: 'ax-view' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined as never }))
+  on('clock.after', () => new Promise<never>(() => {})) // 시간 제한은 테스트에서 터지지 않게
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   return written
 }
@@ -61,6 +66,7 @@ test('2단계 상태가 패널·띠에 모든 표면에서 보인다', async ($,
   stubEngine(on)
   on('mcp.call', () => ({ value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: [{ status: 'Todo' }] }) }] } })) // 기본 Linear 위젯
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await settled()
 
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
@@ -88,6 +94,7 @@ test('mcp 위젯: Linear 결과를 상태별로 세고 snapshot.json 에 쓴다'
     },
   }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settled()
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await pane.find({ type: 'Button', text: /▸ 이슈/ })).toBeTruthy() // 기본 접힘, "내 " 뗀 짧은 제목
@@ -105,6 +112,7 @@ test('지시문: 2단계면 추측 금지 안내, 연결되면 bank 안내', asy
   stubEngine(on)
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' as const }] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settled()
   const r = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] } as never)
   const sec = r.sections.find(s => s.id === 'ax-harness:memory')
   expect(sec?.text).toMatch(/2단계/)
@@ -115,6 +123,7 @@ test('지시문: 연결되면 memory 스킬과 bank 안내', async ($, on) => {
   stubEngine(on, { hindsightTools: 4 })
   on('prompt.compose', () => ({ sections: [] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settled()
   const r = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] } as never)
   const sec = r.sections.find(s => s.id === 'ax-harness:memory')
   expect(sec?.text).toMatch(/연결됨 · 도구 4/)
@@ -130,6 +139,7 @@ test('현황: 상위 3개만, 더보기로 나머지', async ($, on) => {
   stubEngine(on, { view: { widgets: [{ id: 'c', title: '커밋 (레포별)', kind: 'mcp', server: 'claude.ai Linear', tool: 'list_issues', args: {}, items: 'issues', groupBy: 'status' }] } })
   on('mcp.call', () => ({ value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: ['a', 'a', 'b', 'c', 'd', 'e'].map(status => ({ status })) }) }] } }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settled()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pane.press({ key: 'sec-c' })
   expect(await pane.findAll({ type: 'Box', text: /^[a-e] \d$/ })).toHaveLength(3)
@@ -151,6 +161,7 @@ test('회사 기본 배치: 내 Linear 숫자 칸 · 급한 목록이 패널에,
       : [],
   ) }] } }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await settled()
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await pane.find({ type: 'Button', text: '▾ Linear · 지금' })).toBeTruthy()
@@ -169,6 +180,7 @@ test('패널 편집: ↓ 로 순서, ⋯ 빼기, + 위젯 추가 — view.json �
   const written = stubEngine(on)
   on('mcp.call', () => ({ value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: [] }) }] } }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await settled()
   const VIEW = '/home/t/.claude/ax-harness/view.json'
   const ids = () => (JSON.parse(written[VIEW]!).widgets as { id: string }[]).map(w => w.id)
 
@@ -200,6 +212,7 @@ test('기억 탭: 검색어를 넣으면 개인 bank recall 로 찾아 보여 �
     return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: [] }) }] } }
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await settled()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pane.press({ key: 'tab-기억' })
   await pane.input({ key: 'memory-query', text: '결론', kind: 'submit' })
@@ -218,6 +231,7 @@ test('기억 탭: 전사는 hindsight_org 에 sazo bank 로, 민감은 권한이
     return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ results: [] }) }] } }
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await settled()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pane.press({ key: 'tab-기억' })
   await pane.press({ key: 'tier-company' })
@@ -232,6 +246,7 @@ test('기억 탭: 전사는 hindsight_org 에 sazo bank 로, 민감은 권한이
 test('기억 탭: 민감 기억 도구가 없으면 민감 버튼을 내지 않는다', async ($, on) => {
   stubEngine(on, { tools: ['mcp__litellm-mcp__hindsight_personal-recall'] })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await settled()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pane.press({ key: 'tab-기억' })
   expect(await pane.find({ key: 'tier-sensitive' })).toBeFalsy()

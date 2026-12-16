@@ -100,6 +100,8 @@ export type WidgetData = {
   collectedAt: number
   /** 누가 수집했나: claude-code | paseo */
   collector: string
+  /** 다시 받아 오는 중 (값은 직전 것) */
+  loading?: boolean
 }
 
 /** ~/.claude/ax-harness/snapshot.json */
@@ -109,6 +111,8 @@ export type Snapshot = {
   display: Display
   widgets: WidgetData[]
   updatedAt: number
+  /** 새로 받아 오는 중 */
+  refreshing?: boolean
 }
 
 /** ~/.claude/ax-harness/issues/<이슈 ID>.json — linear-pickup 이 만들고 CLOSE 에서 지운다 */
