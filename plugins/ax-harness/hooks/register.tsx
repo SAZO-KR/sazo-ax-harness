@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Bar, Catalog, Display, Place, Profile, Snapshot, ViewSpec, WidgetData, WidgetSpec } from '../types'
 import { registerIssueMode } from './issue-mode'
 import { registerSecret, registerSecretTools, SECRET_SECTION } from './secret'
-import { allToolNames, attention, callMcp, card, ensureDiscovered, login, setTab as setTabTo, connectorsSection, currentTab, loadRows, loadTools, paneState, registerSettings, renderTab, renderTabs, resolveServerName, patchPane, serverForConnector, toggle } from './settings'
+import { allToolNames, attention, callMcp, card, ensureDiscovered, inGrace, login, markStarted, setTab as setTabTo, connectorsSection, currentTab, loadRows, loadTools, paneState, registerSettings, renderTab, renderTabs, resolveServerName, patchPane, serverForConnector, toggle } from './settings'
 import { CATALOG } from './catalog'
 import { gatewayState, lookup, proxyKey, restoreIds, sameServer } from './gateway'
 import { applyEdit, keyOf, linearCycle, linearInbox, linearNow, linearTeam, mcpJson, resolveWidgets, toV2 } from './widgets'
@@ -33,6 +33,8 @@ const DEFAULT_DISPLAY: Display = { status: true, band: true, pane: true }
 const view = atom({ plugin: 'ax-harness', key: 'view' } as const, null, { shape: 'snapshot-1' })
 
 // 2. 기억 연결 단계 — connection-status 스킬의 3단계와 같은 판정
+// 연결됨 · 확인 중(붙는 중, 시작 직후, 일시 오류) · 손댈 것(단계 · 실패) 셋으로 가른다
+const CHECKING = '기억: 연결 확인 중'
 async function memoryLine($: EngineInterface): Promise<string> {
   // 기억 도구가 어느 경로로든(플러그인 litellm-mcp · claude.ai 커넥터 게이트웨이) 보이면 연결됨
   // /mcp/proxy 는 search_tools 로 찾아 둔 hindsight 도구를 센다 (실제보다 적게 셀 수 있다)
@@ -42,18 +44,18 @@ async function memoryLine($: EngineInterface): Promise<string> {
   const { value: servers = [] } = await $.state.get({ plugin: 'engine', key: 'servers' })
   const key = proxyKey((await $.tool.list()).map(t => t.name))
   const gateway = servers.find(s => s.name.toLowerCase().includes('litellm') || /sazo mcp/i.test(s.name) || (key && sameServer(s.name, key)))
-  if (!gateway) return key ? '기억: 연결 중' : '기억: 커넥터 추가 필요'
-  if (key && !(await gatewayState($)).at) return '기억: 연결 중'
+  if (!gateway) return key || inGrace() ? CHECKING : '기억: 커넥터 추가 필요'
+  if (key && !(await gatewayState($)).at) return CHECKING
   if (key) {
     // 처음 찾을 때 검색이 실패했을 수 있다 → 3단계라 말하기 전에 지금 한 번 더 찾아 본다
     const found = await lookup($, key, 'hindsight_personal-recall')
     if (found === 'found') return `기억: 연결됨 · 도구 ${(await allToolNames($)).filter(n => /hindsight/i.test(n)).length}`
-    if (found === 'error') return '기억: 연결 확인 실패 · 새로고침'
+    if (found === 'error') return inGrace() ? CHECKING : '기억: 연결 실패 · 새로고침'
     return '기억: 3단계 · LiteLLM 에서 hindsight Connect 필요'
   }
   if (gateway.state === 'needs-auth') return '기억: 1단계 · 로그인 필요'
-  if (gateway.state === 'pending') return '기억: 연결 중'
-  if (gateway.state === 'failed') return '기억: 연결 실패'
+  if (gateway.state === 'pending') return CHECKING
+  if (gateway.state === 'failed') return inGrace() ? CHECKING : '기억: 연결 실패'
   if (gateway.state === 'disabled') return '기억: 꺼짐'
   return '기억: 2단계 · 조직 그룹 필요'
 }
@@ -197,6 +199,7 @@ const WIDGET_TIMEOUT_MS = 20_000 // 한 위젯이 오래 걸려도 나머지는 
 /** 새로 받아 온다. 받는 중에 또 부르면(위젯 편집 등) 끝난 뒤 한 번만 더 받는다 */
 let running: Promise<Snapshot> | null = null
 let queued: Promise<Snapshot> | null = null
+let recheck: { cancel: () => void } | undefined // 시작 직후 확인 중이면 15초 뒤 한 번 더
 function refresh($: EngineInterface): Promise<Snapshot> {
   if (!running) {
     running = collectAll($).finally(() => { running = null })
@@ -223,11 +226,11 @@ async function collectAll($: EngineInterface): Promise<Snapshot> {
     if (r.missing) return { id, title: r.spec.title ?? r.spec.id, kind: r.spec.kind, line: '', bars: [], error: r.missing, ...stamp }
     const old = prev?.widgets.find(w => w.id === id)
     return old
-      ? { ...old, place: r.spec.place, collapsed: r.spec.collapsed, loading: true }
+      ? { ...old, error: undefined, place: r.spec.place, collapsed: r.spec.collapsed, loading: true }
       : { id, title: r.spec.title ?? r.spec.id, kind: r.spec.kind, line: '', bars: [], place: r.spec.place, collapsed: r.spec.collapsed, loading: true, ...stamp }
   })
   await update($, view, () => ({
-    version: 1 as const, memory: prev?.memory ?? '기억: 확인 중', display: { ...DEFAULT_DISPLAY, ...spec.display },
+    version: 1 as const, memory: prev?.memory ?? CHECKING, display: { ...DEFAULT_DISPLAY, ...spec.display },
     widgets: [...head, ...first], updatedAt: prev?.updatedAt ?? Date.now(), refreshing: true,
   }))
   const memory = await memoryLine($)
@@ -247,6 +250,9 @@ async function collectAll($: EngineInterface): Promise<Snapshot> {
   }))
   await update($, view, s => (s ? { ...s, refreshing: false, updatedAt: Date.now() } : s))
   const snapshot = (await read($, view))!
+  if (!recheck && inGrace() && (memory === CHECKING || (await attention($)).some(i => i.checking))) {
+    recheck = $.clock.after(15_000, () => { recheck = undefined; void refresh($).catch(() => undefined) })
+  }
   const extra = snapshot.widgets.filter(w => w.place?.includes('status') && !w.error).map(w => w.line)
   $.ui.status(snapshot.display.status ? [memory, ...extra].join(' · ') : undefined)
   try {
@@ -264,7 +270,10 @@ async function seedFromFile($: EngineInterface): Promise<void> {
   if (await read($, view)) return
   try {
     const saved = JSON.parse(await $.fs.read(`${await $.env.get('HOME')}/${DIR}/snapshot.json`)) as Snapshot
-    if (saved?.version === 1 && Array.isArray(saved.widgets)) await update($, view, () => ({ ...saved, refreshing: true }))
+    if (saved?.version === 1 && Array.isArray(saved.widgets)) {
+      const widgets = saved.widgets.map(w => (w.error ? { ...w, error: undefined, loading: true } : w))
+      await update($, view, () => ({ ...saved, memory: CHECKING, widgets, refreshing: true }))
+    }
   } catch {
     // 처음이거나 못 읽으면 빈 채로 시작
   }
@@ -359,6 +368,7 @@ async function attentionAll($: EngineInterface, memory: string) {
   const rows = (await attention($)).filter(i => i.id !== 'hindsight-via-litellm')
   if (fileMemoryMissing) rows.unshift({ id: 'file-memory', name: '기억 안내', state: 'Claude Code 기본 메모리 안내를 찾지 못해 그대로 둠 (플러그인 업데이트 필요)' })
   if (memory.startsWith('기억: 연결됨')) return rows
+  if (memory === CHECKING) return [{ id: 'memory', name: '사내 기억', state: '연결 확인 중', checking: true }, ...rows]
   const hs = (await loadRows($)).find(r => r.id === 'hindsight-via-litellm')
   return [{ id: 'memory', name: '사내 기억', state: memory.replace(/^기억: /, ''), guide: hs?.guide, link: hs?.link }, ...rows]
 }
@@ -393,6 +403,8 @@ export const register: Register = (on, options) => {
       profile = null
     }
     lastRefresh = Date.now()
+    markStarted()
+    recheck?.cancel(); recheck = undefined
     await restoreIds($).catch(() => undefined)
     await seedFromFile($)
     // 시작을 막지 않게 뒤에서 받아 온다
@@ -458,7 +470,7 @@ export const register: Register = (on, options) => {
     if (e.props.hasSurvey || !data || !data.display.band) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     // 띠는 한 줄 숫자 요약: 확인 필요 개수 + 위젯 합계 (자세한 건 패널)
-    const issues = (await attentionAll($, data.memory)).length + data.widgets.filter(w => w.error).length
+    const issues = (await attentionAll($, data.memory)).filter(i => !i.checking).length + data.widgets.filter(w => w.error).length
     const parts = data.widgets
       .filter(w => shows(w, 'band') && w.kind !== 'memory' && w.kind !== 'servers' && !w.error)
       .map(w => {
@@ -492,13 +504,18 @@ export const register: Register = (on, options) => {
       )
     }
     const ps = await paneState($)
-    const issues = await attentionAll($, data.memory)
+    const all = await attentionAll($, data.memory)
+    const issues = all.filter(i => !i.checking)
+    const checking = all.filter(i => i.checking)
     const errors = data.widgets.filter(w => w.error)
     const widgets = data.widgets.filter(w => shows(w, 'pane') && !w.error)
 
     // 확인 필요: 커넥터 + 위젯 오류. 기본 펼침(접으면 expanded 에 '!attention')
     const attnOpen = !(ps.expanded ?? []).includes('!attention')
     const attnCount = issues.length + errors.length
+    const wait = checking.length === 0 ? null : (
+      <Text key="checking" size="footnote" dimColor>{`연결 확인 중: ${checking.map(i => i.name).join(', ')}`}</Text>
+    )
     const attn = attnCount === 0 ? null : (
       <Box key="attn" flexDirection="column" marginBottom={1}>
         <Button key="sec-attention" plain label={`${attnOpen ? '▾' : '▸'} 확인 필요 ${attnCount}`} onPress={() => void toggle($, 'expanded', '!attention')} />
@@ -637,6 +654,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {tabs}
         {attn}
+        {wait}
         {widgets.length ? card(els, 'widgets', null, widgets.map(widgetCard)) : <Text size="footnote" dimColor>보이는 위젯이 없습니다.</Text>}
         {picker}
         <Box flexDirection="row" justifyContent="space-between" alignItems="center">
