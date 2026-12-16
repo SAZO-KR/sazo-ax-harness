@@ -363,8 +363,15 @@ export async function paneState($: EngineInterface): Promise<PaneSettings> {
   return read($, settings)
 }
 
-/** 사용자가 손댈 것: 연결 안 된 회사 커넥터 중 서버가 있는데 안 된 것(로그인 필요 · 실패) */
-export type Attention = { id: string; name: string; state: string; guide?: string; link?: string }
+/** 세션 시작 직후(커넥터가 붙는 중)엔 실패 · 없음도 잠깐 보인다 → 이 동안은 '확인 중' 으로 두고 판정하지 않는다 */
+export const GRACE_MS = 60_000
+let startedAt = Date.now()
+export function markStarted(): void { startedAt = Date.now() }
+export function inGrace(): boolean { return Date.now() - startedAt < GRACE_MS }
+
+/** 사용자가 손댈 것: 연결 안 된 회사 커넥터 중 서버가 있는데 안 된 것(로그인 필요 · 실패).
+ *  checking: 아직 붙는 중(연결 중, 시작 직후의 실패) — 손댈 것으로 세지 않는다 */
+export type Attention = { id: string; name: string; state: string; guide?: string; link?: string; checking?: boolean }
 export async function attention($: EngineInterface): Promise<Attention[]> {
   const rows = await loadRows($)
   const list = await servers($)
@@ -373,7 +380,8 @@ export async function attention($: EngineInterface): Promise<Attention[]> {
   for (const r of rows) {
     const srv = serverOf(list, r, tools)
     if (!srv || srv.state === 'connected' || srv.state === 'disabled') continue
-    out.push({ id: r.id, name: r.name.replace(/\s*\(.*\)$/, ''), state: stateLabel(srv), guide: r.guide, link: r.link })
+    const checking = srv.state === 'pending' || (srv.state === 'failed' && inGrace())
+    out.push({ id: r.id, name: r.name.replace(/\s*\(.*\)$/, ''), state: checking ? '연결 확인 중' : stateLabel(srv), guide: r.guide, link: r.link, checking })
   }
   return out
 }

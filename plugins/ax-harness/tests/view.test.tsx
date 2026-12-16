@@ -7,7 +7,7 @@ const settled = async () => { for (let i = 0; i < 40; i++) await new Promise(r =
 // 지금 기준 계정 상태 = litellm 연결됨 · hindsight 도구 0개 (2단계).
 function stubEngine(
   on: Parameters<Parameters<typeof test>[1]>[1],
-  opts: { view?: object; hindsightTools?: number; tools?: string[]; written?: Record<string, string> } = {},
+  opts: { view?: object; hindsightTools?: number; tools?: string[]; written?: Record<string, string>; servers?: object[] } = {},
 ) {
   const written = opts.written ?? {}
   on('env.get', () => ({ value: '/home/t' }))
@@ -32,7 +32,7 @@ function stubEngine(
   })
   on('state.get', (_, e, next) =>
     e.plugin === 'engine' && e.key === 'servers'
-      ? { value: { value: [
+      ? { value: { value: opts.servers ?? [
           { name: 'litellm-mcp', scope: 'user', state: 'connected' },
           { name: 'claude.ai Linear', scope: 'claude.ai', state: 'connected' },
           { name: 'claude.ai Gmail', scope: 'claude.ai', state: 'needs-auth' },
@@ -61,6 +61,29 @@ const PANE = {
   requestId: 'ax-view',
   props: { title: 'AX 하네스', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
 } as const
+
+test('시작 직후 붙는 중 · 실패 · 지난 오류는 "확인 필요" 가 아니라 "연결 확인 중" 으로 보인다', async ($, on) => {
+  // 지난 세션 화면 파일에 오류가 남아 있고, 커넥터는 아직 붙는 중(실패로 잠깐 보이는 것 포함)
+  const old = { version: 1, memory: '기억: 연결 실패', display: { status: true, band: true, pane: true }, updatedAt: 1, widgets: [
+    { id: 'linear-mine', title: '내 Linear 이슈', kind: 'mcp', line: '', bars: [], error: 'Linear list_issues 실패', collectedAt: 1, collector: 'x' },
+  ] }
+  stubEngine(on, {
+    written: { '/home/t/.claude/ax-harness/snapshot.json': JSON.stringify(old) },
+    servers: [{ name: 'litellm-mcp', scope: 'user', state: 'failed' }, { name: 'claude.ai Linear', scope: 'claude.ai', state: 'pending' }],
+    tools: [],
+  })
+  on('mcp.call', () => ({ value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: [] }) }] } }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await settled()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ type: 'Button', text: /확인 필요/ })).toBeFalsy()
+  expect(await pane.find({ type: 'Text', text: /실패/ })).toBeFalsy()
+  expect((await pane.find({ type: 'Text', text: /연결 확인 중/ }))?.text).toMatch(/사내 기억/)
+  await pane.unmount()
+  const band = await $.ui.mount({ plugin: 'ax-harness', component: 'AbovePrompt', surface: 'desktop', props: { hasSurvey: false, isCollapsed: false, isLoading: false } })
+  expect(await band.find({ type: 'Text', text: /확인/ })).toBeFalsy()
+  await band.unmount()
+})
 
 test('2단계 상태가 패널·띠에 모든 표면에서 보인다', async ($, on) => {
   stubEngine(on)
