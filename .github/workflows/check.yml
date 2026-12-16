@@ -1,0 +1,28 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    name: 플러그인 검증 · 테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Claude Code 설치
+        run: npm install -g @anthropic-ai/claude-code
+      - name: 마켓플레이스 검증
+        run: claude plugin validate .
+      - name: 본체 검증
+        run: claude plugin validate plugins/ax-harness
+      - name: 테스트
+        run: claude plugin test plugins/ax-harness
