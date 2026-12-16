@@ -6,7 +6,7 @@ import { registerIssueMode } from './issue-mode'
 import { registerSecret, registerSecretTools, SECRET_SECTION } from './secret'
 import { allToolNames, attention, callMcp, card, ensureDiscovered, login, setTab as setTabTo, connectorsSection, currentTab, loadRows, loadTools, paneState, registerSettings, renderTab, renderTabs, resolveServerName, patchPane, serverForConnector, toggle } from './settings'
 import { CATALOG } from './catalog'
-import { gatewayState, proxyKey, sameServer } from './gateway'
+import { gatewayState, proxyKey, restoreIds, sameServer } from './gateway'
 import { applyEdit, keyOf, linearCycle, linearInbox, linearNow, linearTeam, mcpJson, resolveWidgets, toV2 } from './widgets'
 import type { Edit, LinearCycle, LinearIssue, LinearNotification } from './widgets'
 
@@ -186,32 +186,82 @@ export async function editView($: EngineInterface, edit: Edit): Promise<void> {
   await refresh($)
 }
 
-async function refresh($: EngineInterface): Promise<Snapshot> {
+const WIDGET_TIMEOUT_MS = 20_000 // 한 위젯이 오래 걸려도 나머지는 먼저 그린다
+
+/** 새로 받아 온다. 받는 중에 또 부르면(위젯 편집 등) 끝난 뒤 한 번만 더 받는다 */
+let running: Promise<Snapshot> | null = null
+let queued: Promise<Snapshot> | null = null
+function refresh($: EngineInterface): Promise<Snapshot> {
+  if (!running) {
+    running = collectAll($).finally(() => { running = null })
+    return running
+  }
+  if (!queued) {
+    const again = () => { queued = null; return refresh($) }
+    queued = running.then(again, again)
+  }
+  return queued
+}
+
+/** 직전 화면을 그대로 둔 채 "받아 오는 중" 으로 표시하고, 위젯마다 받아 오는 대로 바꿔 그린다 */
+async function collectAll($: EngineInterface): Promise<Snapshot> {
   const dir = `${await $.env.get('HOME')}/${DIR}`
   const { view: loaded, error: specError } = await loadView($)
   const spec: ViewSpec = loaded ?? {}
-  const memory = await memoryLine($)
+  const prev = await read($, view)
   const resolved = resolveWidgets(loaded, await loadCatalog($))
-  const widgets = await Promise.all(resolved.map(r => r.missing
-    ? Promise.resolve<WidgetData>({ id: keyOf(r.spec), title: r.spec.title ?? r.spec.id, kind: r.spec.kind, line: '', bars: [], error: r.missing, collectedAt: Date.now(), collector: COLLECTOR })
-    : collect($, r.spec, memory)))
-  if (specError) {
-    widgets.unshift({ id: 'view-error', title: '설정', kind: 'text', line: '', bars: [], error: specError, collectedAt: Date.now(), collector: COLLECTOR })
-  }
-  const snapshot: Snapshot = {
-    version: 1, memory, display: { ...DEFAULT_DISPLAY, ...spec.display }, widgets, updatedAt: Date.now(),
-  }
-  await update($, view, () => snapshot)
-  const extra = widgets.filter(w => w.place?.includes('status') && !w.error).map(w => w.line)
+  const stamp = { collectedAt: Date.now(), collector: COLLECTOR }
+  const head: WidgetData[] = specError ? [{ id: 'view-error', title: '설정', kind: 'text', line: '', bars: [], error: specError, ...stamp }] : []
+  const first = resolved.map((r): WidgetData => {
+    const id = keyOf(r.spec)
+    if (r.missing) return { id, title: r.spec.title ?? r.spec.id, kind: r.spec.kind, line: '', bars: [], error: r.missing, ...stamp }
+    const old = prev?.widgets.find(w => w.id === id)
+    return old
+      ? { ...old, place: r.spec.place, collapsed: r.spec.collapsed, loading: true }
+      : { id, title: r.spec.title ?? r.spec.id, kind: r.spec.kind, line: '', bars: [], place: r.spec.place, collapsed: r.spec.collapsed, loading: true, ...stamp }
+  })
+  await update($, view, () => ({
+    version: 1 as const, memory: prev?.memory ?? '기억: 확인 중', display: { ...DEFAULT_DISPLAY, ...spec.display },
+    widgets: [...head, ...first], updatedAt: prev?.updatedAt ?? Date.now(), refreshing: true,
+  }))
+  const memory = await memoryLine($)
+  await update($, view, s => (s ? { ...s, memory } : s))
+  await Promise.all(resolved.filter(r => !r.missing).map(async r => {
+    const id = keyOf(r.spec)
+    let timer: { cancel: () => void } | undefined
+    const late = new Promise<WidgetData>(resolve => {
+      timer = $.clock.after(WIDGET_TIMEOUT_MS, () => resolve({
+        id, title: r.spec.title ?? r.spec.id, kind: r.spec.kind, line: '', bars: [], place: r.spec.place, collapsed: r.spec.collapsed,
+        error: `${Math.round(WIDGET_TIMEOUT_MS / 1000)}초 안에 응답이 없습니다 → 새로고침`, collectedAt: Date.now(), collector: COLLECTOR,
+      }))
+    })
+    const w = await Promise.race([collect($, r.spec, memory), late])
+    timer?.cancel()
+    await update($, view, s => (s ? { ...s, widgets: s.widgets.map(x => (x.id === id ? w : x)) } : s))
+  }))
+  await update($, view, s => (s ? { ...s, refreshing: false, updatedAt: Date.now() } : s))
+  const snapshot = (await read($, view))!
+  const extra = snapshot.widgets.filter(w => w.place?.includes('status') && !w.error).map(w => w.line)
   $.ui.status(snapshot.display.status ? [memory, ...extra].join(' · ') : undefined)
   try {
-    // 파세오 화면이 읽는 파생 파일. 임시 파일에 쓰고 이름을 바꿔 반쯤 쓴 파일을 읽지 않게 한다
+    // 파세오 화면 · 다음 세션 첫 화면이 읽는 파생 파일. 임시 파일에 쓰고 이름을 바꿔 반쯤 쓴 파일을 읽지 않게 한다
     await $.fs.write(`${dir}/snapshot.json.tmp`, JSON.stringify(snapshot, null, 2))
     await $.fs.rename(`${dir}/snapshot.json.tmp`, `${dir}/snapshot.json`)
   } catch {
     // 스냅샷 공유 실패는 이 세션 화면에 영향 없음
   }
   return snapshot
+}
+
+/** 새 세션 첫 화면: 지난번 스냅샷을 먼저 보여 준다 (곧 새 값으로 바뀐다) */
+async function seedFromFile($: EngineInterface): Promise<void> {
+  if (await read($, view)) return
+  try {
+    const saved = JSON.parse(await $.fs.read(`${await $.env.get('HOME')}/${DIR}/snapshot.json`)) as Snapshot
+    if (saved?.version === 1 && Array.isArray(saved.widgets)) await update($, view, () => ({ ...saved, refreshing: true }))
+  } catch {
+    // 처음이거나 못 읽으면 빈 채로 시작
+  }
 }
 
 // 7. 지시문 조립: 기억 상태 + bank 안내 (세션 구간, 상태가 바뀔 때만 글이 바뀐다)
@@ -337,7 +387,10 @@ export const register: Register = (on, options) => {
       profile = null
     }
     lastRefresh = Date.now()
-    await refresh($)
+    await restoreIds($).catch(() => undefined)
+    await seedFromFile($)
+    // 시작을 막지 않게 뒤에서 받아 온다
+    void refresh($).catch(() => undefined)
     // Sazo MCP 프록시: 판정 · 위젯에 쓸 도구를 미리 찾고 다시 그린다 (시작을 막지 않게 뒤에서)
     void ensureDiscovered($).then(found => (found ? refresh($) : undefined)).catch(() => undefined)
     // 대화가 없어도 주기적으로 갱신 (재적재 시 이전 타이머를 끊는다)
@@ -351,7 +404,7 @@ export const register: Register = (on, options) => {
 
   on('state.set', { plugin: 'engine', key: 'servers' }, async ($, e, next) => {
     const result = await next(e)
-    await refresh($)
+    void refresh($).catch(() => undefined)
     void ensureDiscovered($).then(found => (found ? refresh($) : undefined)).catch(() => undefined)
     return result
   })
@@ -373,13 +426,13 @@ export const register: Register = (on, options) => {
     const { value: servers = [] } = await $.state.get({ plugin: 'engine', key: 'servers' })
     const rules = connectorsSection(await loadRows($), servers, await loadTools($))
     const connectors = rules ? [{ id: 'ax-harness:connectors', text: rules, scope: 'session' as const }] : []
-    const data = await read($, view)
-    if (!data) return { ...result, sections: [...result.sections, gatewayHow, ...connectors, secret] }
+    // 기억 상태는 화면 갱신을 기다리지 않고 그 자리에서 판정한다 (도구 목록만 보므로 빠르다)
+    const memory = await memoryLine($)
     const narrowed = narrowFileMemory(result.sections, banks)
     fileMemoryMissing = narrowed.missing
     return { ...result, sections: [
       ...narrowed.sections,
-      { id: 'ax-harness:memory', text: memorySection(data.memory, banks), scope: 'session' as const },
+      { id: 'ax-harness:memory', text: memorySection(memory, banks), scope: 'session' as const },
       { id: 'ax-harness:profile', text: profileSection(profile), scope: 'session' as const },
       gatewayHow,
       ...connectors,
@@ -388,8 +441,9 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'ax-view' }, async $ => {
-    await refresh($)
+    // 패널부터 연다. 값은 직전 것을 보여 주고 뒤에서 새로 받아 온다
     const { isPlaced } = await $.ui.open({ id: PANE, title: 'AX 하네스' })
+    void refresh($).catch(() => undefined)
     return { text: isPlaced ? 'AX 패널을 열었습니다.' : 'AX 패널을 열었지만 이 표면에서 자리를 받지 못했습니다.' }
   })
 
@@ -491,6 +545,7 @@ export const register: Register = (on, options) => {
         <Box key={`h-${w.id}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
           <Button key={`sec-${w.id}`} plain label={`${open ? '▾' : '▸'} ${shortTitle(w.title)}`} onPress={() => void editView($, { op: 'collapse', key: w.id, collapsed: open })} />
           <Box flexDirection="row" alignItems="center" gap={1}>
+            {w.loading ? <Text size="footnote" dimColor>…</Text> : null}
             {!w.tiles && n !== null ? <Text weight="semibold">{String(n)}</Text> : null}
             {!open && w.tiles ? <Text size="footnote" dimColor wrap="truncate-end">{w.line}</Text> : null}
             {i > 0 ? <Button key={`up-${w.id}`} plain dimColor label="↑" onPress={() => void editView($, { op: 'move', key: w.id, by: -1 })} /> : null}
@@ -538,7 +593,7 @@ export const register: Register = (on, options) => {
                   ))}
                 </Box>
               ) : w.tiles ? <Text size="footnote" dimColor>{w.line}</Text> : null}
-              {!w.tiles && w.bars.length === 0 ? <Text size="footnote" dimColor>{w.line}</Text> : null}
+              {!w.tiles && w.bars.length === 0 ? <Text size="footnote" dimColor>{w.line || (w.loading ? '불러오는 중…' : '')}</Text> : null}
               {bars.map((b, k) => (
                 <Progress key={`${w.id}-${k}`} label={b.label} value={b.value} max={max} valueText={String(b.value)} color="claude" />
               ))}
@@ -579,7 +634,7 @@ export const register: Register = (on, options) => {
         {widgets.length ? card(els, 'widgets', null, widgets.map(widgetCard)) : <Text size="footnote" dimColor>보이는 위젯이 없습니다.</Text>}
         {picker}
         <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-          <Text size="footnote" dimColor>갱신 {age(data.updatedAt)}</Text>
+          <Text size="footnote" dimColor>{data.refreshing ? `불러오는 중… (화면은 ${age(data.updatedAt)} 값)` : `갱신 ${age(data.updatedAt)}`}</Text>
           <Box flexDirection="row" gap={1}>
             {ps.picking ? null : <Button key="pick" plain label="+ 위젯 추가" onPress={() => void patchPane($, s => ({ ...s, picking: true }))} />}
             <Button key="refresh" plain label="새로고침" onPress={() => void refresh($)} />

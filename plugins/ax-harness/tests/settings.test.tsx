@@ -54,6 +54,7 @@ function stub(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<strin
   on('command.register', () => ({ value: { command: 'ax-view' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined as never }))
+  on('clock.after', () => new Promise<never>(() => {})) // 시간 제한은 테스트에서 터지지 않게
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.call', (_, e) => {
     if (e.tool === 'AskUserQuestion') {
@@ -377,4 +378,26 @@ test('프록시 (Desktop 모양): 서버 목록 이름이 도구 표기와 달�
   expect(calls).toContainEqual({ tool: 'call_tool', args: { tool_id: 'id-linear-list_issues', arguments: { assignee: 'me' } } })
   expect(calls).toContainEqual({ tool: 'call_tool', args: { tool_id: 'id-linear-list_issues', arguments: { assignee: 'me', limit: 250 } } })
   expect(calls.some(c => c.tool === 'list_issues')).toBe(false)
+})
+
+test('프록시: 찾은 도구 ID 를 세션 사이에 기억해 다음 세션은 그 이름을 찾지 않는다', async ($, on) => {
+  stub(on, {}, [], { servers: PROXY_SERVERS, tools: PROXY_TOOLS })
+  const saved: Record<string, unknown> = { 'gateway-ids': { 'linear-list_issues': 'old-id' } } // 지난 세션이 남긴 것 (게이트웨이 쪽에서 바뀐 ID)
+  on('store.get', (_, e) => ({ value: saved[e.key] }))
+  on('store.set', (_, e) => { saved[e.key] = e.value; return { value: { isSet: true, version: 1 } } as never })
+  const calls: { tool: string; args: unknown }[] = []
+  on('mcp.call', (_, e) => {
+    calls.push({ tool: String(e.tool), args: e.args })
+    if (e.tool === 'search_tools') return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify(proxyHits(String((e.args as { query: string }).query))) }] } }
+    const id = (e.args as { tool_id: string }).tool_id
+    if (id === 'old-id') return { value: { isError: true, content: [{ type: 'text', text: 'Unknown or unauthorized tool_id' }] } }
+    return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: [] }) }] } }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  for (let i = 0; i < 100 && !calls.some(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'id-linear-list_issues'); i++) await new Promise(r => setTimeout(r, 5))
+  // 지난 세션 ID 를 불러왔으니 그 이름은 따로 찾지 않는다 (다른 검색 결과에 섞여 오면 새 ID 로 바뀐다)
+  expect(calls.some(c => c.tool === 'search_tools' && (c.args as { query: string }).query === 'linear-list_issues')).toBe(false)
+  expect(calls.some(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'id-linear-list_issues')).toBe(true)
+  // 새로 찾은 ID 가 다음 세션을 위해 남는다
+  expect((saved['gateway-ids'] as Record<string, string>)['linear-list_issues']).toBe('id-linear-list_issues')
 })
