@@ -106,6 +106,19 @@ async function search($: EngineInterface, key: string, query: string): Promise<H
   return hits
 }
 
+/** 이름 하나를 지금 찾아 본다: 있음 · 없음 · 검색 실패를 가른다 (찾아 둔 목록이 실패로 비었을 때 판정용) */
+export async function lookup($: EngineInterface, key: string, name: string): Promise<'found' | 'missing' | 'error'> {
+  try {
+    const r = await $.mcp.call(key, 'search_tools', { query: name })
+    if (r.isError) return 'error'
+    const hits = parseHits(mcpJson(r as { content: unknown[]; structuredContent?: unknown }))
+    await remember($, hits)
+    return hits.some(h => h.name === name) ? 'found' : 'missing'
+  } catch {
+    return 'error'
+  }
+}
+
 /** 이름 → tool_id. 모으지 않았으면 이름으로 찾는다 */
 export async function idFor($: EngineInterface, key: string, name: string): Promise<string | undefined> {
   const known = (await read($, gateway)).ids[name]

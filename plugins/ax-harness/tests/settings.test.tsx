@@ -343,6 +343,27 @@ test('프록시: 시작하면 쓸 이름을 미리 찾아 연결을 판정하고
   expect(memory).toMatch(/search_tools 에 그 이름을 넣어 tool_id/)
 })
 
+test('프록시: 처음 찾을 때 기억 검색이 실패해도 3단계로 굳지 않고 다시 찾아 연결됨', async ($, on) => {
+  stub(on, {}, [], { servers: PROXY_SERVERS, tools: PROXY_TOOLS })
+  on('prompt.compose', () => ({ sections: [] }))
+  const names = [...GW_NAMES, 'hindsight_personal-recall']
+  let fail = true
+  on('mcp.call', (_, e) => {
+    if (e.tool !== 'search_tools') return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: [] }) }] } }
+    const q = String((e.args as { query: string }).query)
+    if (fail && q.startsWith('hindsight')) return { value: { isError: true, content: [{ type: 'text', text: '502 Bad Gateway' }] } }
+    const hits = names.filter(n => n === q).map(name => ({ tool_id: `id-${name}`, name, description: '', score: 1 }))
+    return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify(hits) }] } }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 5))
+  fail = false
+  const r = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['desktop'], tools: [], outputStyle: null, traits: [] } as never)
+  const memory = r.sections.find(x => x.id === 'ax-harness:memory')?.text ?? ''
+  expect(memory).toMatch(/기억: 연결됨/)
+  expect(memory).not.toMatch(/3단계/)
+})
+
 test('프록시: 예전 위젯이 끊긴 "claude.ai Linear" 를 가리켜도 게이트웨이로 부른다', async ($, on) => {
   const view = { widgets: [{ id: 'linear-mine', kind: 'mcp', title: '내 Linear 이슈', server: 'claude.ai Linear', tool: 'list_issues', args: { assignee: 'me' }, items: 'issues', groupBy: 'status' }] }
   stub(on, { [`${HOME}/.claude/ax-harness/view.json`]: JSON.stringify(view) }, [], { servers: [...PROXY_SERVERS, { name: 'claude.ai Linear', state: 'needs-auth' }], tools: PROXY_TOOLS })
