@@ -85,7 +85,7 @@ test('시작 직후 붙는 중 · 실패 · 지난 오류는 "확인 필요" 가
   await band.unmount()
 })
 
-test('2단계 상태가 패널·띠에 모든 표면에서 보인다', async ($, on) => {
+test('2단계 상태가 패널·띠에 모든 표면에서 보인다', { timeoutMs: 15_000 }, async ($, on) => { // 표면 4종 × 2번 그려 CI 에서 5초를 넘긴다
   stubEngine(on)
   on('mcp.call', () => ({ value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: [{ status: 'Todo' }] }) }] } })) // 기본 Linear 위젯
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
