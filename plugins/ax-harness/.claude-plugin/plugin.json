@@ -1,6 +1,6 @@
 {
   "name": "ax-harness",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "description": "AX 하네스 본체: 사내 기억(Hindsight)을 LiteLLM 입구로 연결, 기억 찾기·남기기 규칙, 연결 3단계 점검, 내 정보·Linear 업무 체계(이슈 모드), 인증정보(키체인 · 사용처 바인딩)",
   "author": {
     "name": "SAZO"
