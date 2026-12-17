@@ -23,8 +23,13 @@ SAZO AX 하네스: Claude Code · Claude Desktop 에서 쓰는 사내 플러그�
 
 | 플러그인 | 무엇 |
 |---|---|
-| `ax-harness` | 본체. 기억 찾기 · 남기기(`memory`), 연결 점검(`connection-status`), 내 화면 바꾸기(`view`), 내 정보(`profile`), Linear 업무 체계(`linear-intake` · `linear-pickup` + 이슈 모드), 인증정보(`secret` + 키체인 모드), `/ax-view` 패널(현황 · 연결 · 기억 · 인증 · 나) |
+| `ax-harness` | 본체. 기억 찾기 · 남기기(`memory`), 연결 점검(`connection-status`), 내 화면 바꾸기(`view`), 내 정보(`profile`), Linear 업무 체계(`linear-intake` · `linear-pickup` + 이슈 모드), 인증정보(`secret` + 키체인 모드), 회사 스킬 허브 설치(`skill-hub`), `/ax-view` 패널(현황 · 연결 · 기억 · 인증 · 나) |
 | `paseo/ax-paseo` (파세오 플러그인) | 기억 쓰기 승인 폰 알림 · 승인/턴 원장 · 대시보드 화면 (시험 중) |
+
+스킬은 두 곳에 나눠 둡니다.
+
+- **이 레포 (공개)**: 하네스와 기억을 쓰는 데 필요한 기본 스킬만.
+- **회사 스킬 허브 (LiteLLM Skill Hub)**: 조직 · 업무 스킬처럼 중앙에서 관리하고 공개 범위(팀 · access group)를 거는 스킬. `skill-hub` 스킬로 찾아서 `~/.claude/skills/` 에 설치합니다. 조직 정책이나 내부 값이 든 스킬은 이 레포가 아니라 허브에 올립니다.
 
 ## 빠른 시작
 
