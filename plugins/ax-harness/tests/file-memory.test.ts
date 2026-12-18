@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { memorySection, narrowFileMemory } from '../hooks/register'
+import { memorySection, narrowFileMemory, profileNotes, profileNotesSection } from '../hooks/register'
 
 const BUILTIN = { id: 'memory', scope: 'session' as const, text: '# Memory\n\nYou have a persistent file-based memory at `/Users/u/.claude/projects/p/memory/`. This directory already exists — write to it directly with the Write tool.' }
 const OTHER = { id: 'lean_body', scope: 'shared' as const, text: 'base' }
@@ -48,4 +48,18 @@ test('기억 섹션: 연결 중으로 보여도 단정하지 않고 도구를 �
   const ok = memorySection('기억: 연결됨 · 도구 105', null)
   expect(ok).not.toMatch(/ToolSearch 로 hindsight/)
   expect(ok).toMatch(/hindsight_personal 의 retain/)
+})
+
+test('profile 기억: 청크 원문을 겹치지 않게 뽑고, 없으면 요약 사실을 쓴다', () => {
+  const withChunks = { results: [{ text: '요약 | Involving: X' }], chunks: { a: { chunk_text: '결론부터 말한다.' }, b: { chunk_text: '결론부터  말한다.' }, c: { chunk_text: '한국어로 답한다.' } } }
+  expect(profileNotes(withChunks)).toEqual(['결론부터 말한다.', '한국어로 답한다.'])
+  expect(profileNotes({ results: [{ text: '호칭은 생략한다. | Involving: 사용자' }] })).toEqual(['호칭은 생략한다.'])
+  expect(profileNotes(null)).toEqual([])
+  const many = { chunks: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, { chunk_text: `메모 ${i} ${'가'.repeat(150)}` }])) }
+  const capped = profileNotes(many)
+  expect(capped.length <= 40).toBe(true)
+  expect(capped.join('').length <= 8000).toBe(true)
+  const section = profileNotesSection(['결론부터 말한다.'])
+  expect(section).toMatch(/^# 내 일하는 방식/)
+  expect(section).toMatch(/- 결론부터 말한다\./)
 })
