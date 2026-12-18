@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Bar, Catalog, Display, Place, Profile, Snapshot, ViewSpec, WidgetData, WidgetSpec } from '../types'
 import { registerIssueMode } from './issue-mode'
 import { registerSecret, registerSecretTools, SECRET_SECTION } from './secret'
-import { allToolNames, attention, callMcp, card, ensureDiscovered, inGrace, login, markStarted, setTab as setTabTo, connectorsSection, currentTab, loadRows, loadTools, paneState, registerSettings, renderTab, renderTabs, resolveServerName, patchPane, serverForConnector, toggle } from './settings'
+import { allToolNames, attention, callMcp, recallTool, card, ensureDiscovered, inGrace, login, markStarted, setTab as setTabTo, connectorsSection, currentTab, loadRows, loadTools, paneState, registerSettings, renderTab, renderTabs, resolveServerName, patchPane, serverForConnector, toggle } from './settings'
 import { CATALOG } from './catalog'
 import { gatewayState, lookup, proxyKey, restoreIds, sameServer } from './gateway'
 import { applyEdit, keyOf, linearCycle, linearInbox, linearNow, linearTeam, mcpJson, resolveWidgets, toV2 } from './widgets'
@@ -253,7 +253,8 @@ async function collectAll($: EngineInterface): Promise<Snapshot> {
   if (!recheck && inGrace() && (memory === CHECKING || (await attention($)).some(i => i.checking))) {
     recheck = $.clock.after(15_000, () => { recheck = undefined; void refresh($).catch(() => undefined) })
   }
-  const extra = snapshot.widgets.filter(w => w.place?.includes('status') && !w.error).map(w => w.line)
+  // 사내 기억 위젯은 memory 와 같은 줄이라 상태줄에 두 번 찍히지 않게 뺀다
+  const extra = snapshot.widgets.filter(w => w.place?.includes('status') && !w.error && w.kind !== 'memory').map(w => w.line)
   $.ui.status(snapshot.display.status ? [memory, ...extra].join(' · ') : undefined)
   try {
     // 파세오 화면 · 다음 세션 첫 화면이 읽는 파생 파일. 임시 파일에 쓰고 이름을 바꿔 반쯤 쓴 파일을 읽지 않게 한다
@@ -348,6 +349,52 @@ export function profileSection(profile: Profile | null): string {
   return `# 내 프로필 (ax-harness)\n- ${parts.join(' · ')}\n- 일하는 방식·선호는 개인 기억(태그 profile)에 있다.`
 }
 
+// 내 일하는 방식: 개인 bank 의 profile 기억을 세션마다 지시문에 넣는다 (파일 메모리의 MEMORY.md 자리)
+// 시작 직후 연결 전이면 비어 있고, 연결되면 불러와 다음 대화부터 들어간다
+const PROFILE_NOTES_MAX = 40
+const PROFILE_NOTES_CHARS = 8000
+/** recall 결과(청크 원문 우선, 없으면 요약 사실)에서 겹치지 않는 메모를 뽑는다 */
+export function profileNotes(json: unknown): string[] {
+  const j = json as { results?: { text?: unknown; chunk_id?: unknown }[]; chunks?: Record<string, { chunk_text?: unknown }> } | null
+  const chunks = j?.chunks ?? {}
+  const seen = new Set<string>()
+  const out: string[] = []
+  let size = 0
+  const add = (raw: unknown) => {
+    if (typeof raw !== 'string') return
+    const text = raw.replace(/\s+/g, ' ').trim()
+    if (!text || seen.has(text) || out.length >= PROFILE_NOTES_MAX || size + text.length > PROFILE_NOTES_CHARS) return
+    seen.add(text); out.push(text); size += text.length
+  }
+  for (const c of Object.values(chunks)) add(c?.chunk_text)
+  if (out.length === 0) for (const r of j?.results ?? []) add(typeof r?.text === 'string' ? r.text.split(' | ')[0] : undefined)
+  return out
+}
+export function profileNotesSection(notes: string[]): string {
+  return ['# 내 일하는 방식 (ax-harness · 개인 기억 profile)', '- 사용자가 남긴 선호·교정이다. 이 세션 내내 따른다. 지금 요청과 부딪치면 지금 요청이 우선이다.', ...notes.map(n => `- ${n}`)].join('\n')
+}
+
+// 개인 bank 에서 profile 기억을 한 번 불러온다 (도구가 아직 없으면 다음 기회에)
+let notes: string[] = []
+let notesLoading = false
+async function loadNotes($: EngineInterface): Promise<void> {
+  if (notes.length > 0 || notesLoading) return
+  notesLoading = true
+  try {
+    const found = await recallTool($, 'personal')
+    if (!found) return
+    const result = await callMcp($, found.server, `${found.prefix}-recall`, {
+      query: '사용자 정보와 일하는 방식 · 선호 · 교정', tags: ['profile'], tags_match: 'any_strict',
+      budget: 'low', max_tokens: 1024, include_chunks: true, max_chunk_tokens: 6000,
+    })
+    if (!result.isError) notes = profileNotes(mcpJson(result as { content: unknown[]; structuredContent?: unknown }))
+  } catch {
+    // 다음 기회에 다시
+  } finally {
+    notesLoading = false
+  }
+}
+
 // 9. 현황 요약용: 위젯 합계 · 짧은 제목
 export function total(w: WidgetData): number | null {
   if (w.bars.length) return w.bars.reduce((s, b) => s + b.value, 0)
@@ -411,6 +458,8 @@ export const register: Register = (on, options) => {
     void refresh($).catch(() => undefined)
     // Sazo MCP 프록시: 판정 · 위젯에 쓸 도구를 미리 찾고 다시 그린다 (시작을 막지 않게 뒤에서)
     void ensureDiscovered($).then(found => (found ? refresh($) : undefined)).catch(() => undefined)
+    notes = []
+    void ensureDiscovered($).then(() => loadNotes($)).catch(() => undefined)
     // 대화가 없어도 주기적으로 갱신 (재적재 시 이전 타이머를 끊는다)
     tick?.cancel()
     tick = $.clock.every(TICK_MS, () => {
@@ -424,11 +473,13 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     void refresh($).catch(() => undefined)
     void ensureDiscovered($).then(found => (found ? refresh($) : undefined)).catch(() => undefined)
+    void ensureDiscovered($).then(() => loadNotes($)).catch(() => undefined)
     return result
   })
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    if (notes.length === 0) void loadNotes($)
     if (Date.now() - lastRefresh > REFRESH_MS) {
       lastRefresh = Date.now()
       await refresh($)
@@ -452,6 +503,7 @@ export const register: Register = (on, options) => {
       ...narrowed.sections,
       { id: 'ax-harness:memory', text: memorySection(memory, banks), scope: 'session' as const },
       { id: 'ax-harness:profile', text: profileSection(profile), scope: 'session' as const },
+      ...(notes.length > 0 ? [{ id: 'ax-harness:profile-notes', text: profileNotesSection(notes), scope: 'session' as const }] : []),
       gatewayHow,
       ...connectors,
       secret,
