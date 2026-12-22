@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { SecretAuth, SecretEntry, SecretRecipe, SecretRegistry } from '../types'
+import type { SecretAuth, SecretEntry, SecretForm, SecretRecipe, SecretRegistry } from '../types'
 
 // 인증정보 모드: 값은 Mac 키체인에만 두고, AI 는 이름으로만 쓴다.
 //
@@ -111,6 +111,69 @@ export function bashLeak(command: string): string | null {
 
 export function entryKey(service: string, env: string): string {
   return `${service}/${env}`
+}
+
+/**
+ * 사용자가 넣은 주소(쉼표 · 공백으로 여러 개)에서 호스트만 남긴다. https:// · 포트 · 경로는 뗀다.
+ * 하나라도 형식이 틀리면 null: 키가 갈 곳이라 일부만 받아들이지 않는다.
+ */
+export function parseHosts(input: string): string[] | null {
+  const parts = input.split(/[\s,]+/).filter(Boolean)
+  const out = new Set<string>()
+  for (const part of parts) {
+    const host = httpsHost(/^[a-z][a-z0-9+.-]*:\/\//i.test(part) ? part : `https://${part}`)
+    if (!host || !/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(host)) return null
+    out.add(host)
+  }
+  return out.size > 0 ? [...out] : null
+}
+
+export type FormStep = 'service' | 'env' | 'hosts' | 'method' | 'authName' | `param:${string}`
+
+/** 등록 폼에서 다음에 물을 것. 다 찼으면 null */
+export function nextStep(form: SecretForm, recipe?: SecretRecipe): FormStep | null {
+  if (!form.service) return 'service'
+  if (recipe) {
+    if (!form.env) return 'env'
+    if ((recipe.environments[form.env] ?? recipe.environments['*'])?.hosts.length === 0 && !form.hosts) return 'hosts'
+    for (const key of Object.keys(recipe.params ?? {})) if (form.params?.[key] === undefined) return `param:${key}`
+    return null
+  }
+  if (!form.hosts) return 'hosts'
+  if (!form.method) return 'method'
+  return form.auth ? null : 'authName'
+}
+
+/** 한 칸을 채운다. 틀리면 채우지 않고 error 만 단다 (잘못 붙여 넣은 값이 비밀일 수 있어 되풀이해 보이지 않는다) */
+export function fillStep(form: SecretForm, step: FormStep, raw: string, known: { recipes: Record<string, SecretRecipe>; reg: SecretRegistry }): SecretForm {
+  const v = raw.trim()
+  const ok = (patch: Partial<SecretForm>): SecretForm => ({ ...form, ...patch, error: undefined })
+  const no = (error: string): SecretForm => ({ ...form, error })
+  if (step === 'service' || step === 'env') {
+    if (!NAME.test(v)) return no('영어 소문자 · 숫자 · - · _ 만 쓸 수 있습니다 (41자까지).')
+    if (step === 'service' && known.recipes[v]) return no('회사 제공 목록에 있는 서비스입니다. 위 목록에서 등록하세요.')
+    const key = step === 'service' ? entryKey(v, 'default') : entryKey(form.service!, v)
+    if (known.reg.entries[key]) return no('이미 등록된 이름입니다. 아래 목록의 [교체] 를 쓰거나 다른 이름을 넣으세요.')
+    return ok({ [step]: v })
+  }
+  if (step === 'hosts') {
+    const hosts = parseHosts(v)
+    return hosts ? ok({ hosts }) : no('주소 형식이 맞지 않습니다. https 주소만 됩니다. 예: api.example.com')
+  }
+  if (step === 'method') {
+    if (v === 'bearer') return ok({ method: v, auth: { type: 'header', headers: { Authorization: 'Bearer {token}' } } })
+    if (v === 'basic') return ok({ method: v, auth: { type: 'basic' } })
+    if (v === 'header' || v === 'query') return ok({ method: v, auth: undefined })
+    return no('인증 방식을 골라 주세요.')
+  }
+  if (step === 'authName') {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(v)) return no('영어 · 숫자 · - · _ 만 쓸 수 있습니다. 키 값이 아니라 이름을 넣으세요.')
+    return ok({ auth: form.method === 'query' ? { type: 'query', query: { [v]: '{token}' } } : { type: 'header', headers: { [v]: '{token}' } } })
+  }
+  const name = step.slice('param:'.length)
+  const options = known.recipes[form.service ?? '']?.params?.[name]?.options
+  if (!v || v.length > 64 || (options && !options.includes(v))) return no('값이 맞지 않습니다. 다시 확인해 주세요.')
+  return ok({ params: { ...form.params, [name]: v } })
 }
 
 // ── 엔진 연결 ──────────────────────────────────────────────────────

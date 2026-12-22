@@ -246,12 +246,29 @@ export type ConnectorRow = {
 }
 
 /** 설정 패널 상태 (세션 안) */
+/** 인증 탭 등록 폼. 채워진 칸을 보고 다음에 물을 것을 정한다 */
+export type SecretForm = {
+  /** 회사 레시피로 등록하면 true, 직접 추가면 false */
+  recipe: boolean
+  service?: string
+  env?: string
+  hosts?: string[]
+  params?: Record<string, string>
+  /** 직접 추가: 고른 인증 방식. header · query 는 이름을 더 묻는다 */
+  method?: 'bearer' | 'header' | 'query' | 'basic'
+  auth?: SecretAuth
+  /** 방금 넣은 값이 맞지 않을 때 안내 */
+  error?: string
+}
+
 export type PaneSettings = {
   tab: string
   /** 커넥터 id → 마지막 [확인] 결과 한 줄 */
   probes: Record<string, string>
   /** 커넥터 추가 입력 중이면 단계 */
   adding?: { server?: string }
+  /** 인증: 패널에서 등록 중인 항목 (비밀이 아닌 값만. 값은 Mac 입력창으로 받는다) */
+  secretForm?: SecretForm
   /** 마지막 동작 결과 한 줄 */
   note?: string
   /** 펼친 항목 id */
