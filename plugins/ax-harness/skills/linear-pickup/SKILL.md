@@ -13,7 +13,7 @@ argument-hint: "[이슈 ID, 예: BE-1234]"
 - 모드(ax-harness 훅)가 이 파일을 보고 세 가지를 한다: 지시마다 현재 이슈 주입, `allowed_paths` 밖 편집 거부(Edit · Write · NotebookEdit — **Bash 로 바꾸는 건 못 잡는다**), 편집 후 `verify` 가 비었으면 멈춤 한 번 막기.
 - 세션당 한 이슈, 열린 이슈(상태 파일) 상한 3개.
 - 이 세션의 ID = Bash `echo $CLAUDE_CODE_SESSION_ID` (`/clear` 하면 바뀐다).
-- 팀 · 필수 필드 · 결정 게이트 · 검증 예시는 조직 설정(`linear-intake` 스킬 폴더의 `orgs/<profile.linear.org>.json`)을 따른다. 거기에 `policy_skill` 이 있고 설치돼 있으면 그 스킬을 `Skill` 로 불러 읽고, 시작 · 끝에 남길 기록과 상태를 옮기는 기준은 정책을 따른다. 조직 설정과 다르면 정책이 우선이다.
+- 팀 · 필수 필드 · 결정 게이트 · 검증 예시는 조직 설정(`${CLAUDE_SKILL_DIR}/../linear-intake/orgs/<profile.linear.org>.json`)을 따른다. 거기에 `policy_skill` 이 있고 설치돼 있으면 그 스킬을 `Skill` 로 불러 읽고, 시작 · 끝에 남길 기록과 상태를 옮기는 기준은 정책을 따른다. 조직 설정과 다르면 정책이 우선이다.
 
 진행 체크리스트를 응답에 복사해 단계마다 갱신한다:
 

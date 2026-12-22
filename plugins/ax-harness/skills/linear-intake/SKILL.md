@@ -18,7 +18,7 @@ argument-hint: "[만들 일 한 줄 설명 | 기존 이슈 ID]"
 ## 0. 준비 — 조직 설정
 
 1. `~/.claude/ax-harness/profile.json` 의 `linear.org` · `linear.team` 을 읽는다. 없으면 `profile` 스킬로 먼저 만들자고 한다(이번만 쓸 팀을 물어 진행해도 된다).
-2. 같은 폴더의 `orgs/<linear.org>.json` 을 읽는다. 여기에 팀 · 필수 필드 · 라벨 그룹 · 분류 결정권 · 결정 게이트가 있다.
+2. `${CLAUDE_SKILL_DIR}/orgs/<linear.org>.json` 을 읽는다(이 스킬 폴더 안이다. `profile.json` 이 있는 `~/.claude/ax-harness/` 에는 없다). 여기에 팀 · 필수 필드 · 라벨 그룹 · 분류 결정권 · 결정 게이트가 있다.
    - 조직 설정이 없으면: 팀의 라벨 그룹을 `ListIssueLabels(view: {type: Team, team: {key}}, includeGroups: true)` 로 보여 주고, 필수로 볼 그룹을 사용자에게 고르게 한다. 이번 이슈에만 쓴다.
    - 조직 설정에 `policy_skill` 이 있으면 그 이름의 스킬을 `Skill` 로 불러 먼저 읽는다(스킬 목록에 `<이름>` 또는 `<이름>:<이름>` 으로 보인다). 팀 · 필수 필드 · 값 고르는 법은 정책을 따르고, 조직 설정과 다르면 정책이 우선이다.
    - 정책 스킬이 설치돼 있지 않으면 조직 설정만으로 진행하고, `skill-hub` 스킬로 설치할 수 있다고 한 줄 알린다.
