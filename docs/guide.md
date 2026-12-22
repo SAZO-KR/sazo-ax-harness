@@ -3,9 +3,10 @@
 10분이면 끝납니다. Claude Code 와 Claude 앱(Cowork · 채팅) 중 쓰는 쪽만 따라 하면 됩니다.
 Claude 앱 계정에 설치한 플러그인은 다음 세션부터 Claude Code 에도 자동으로 따라옵니다 (Claude Code 2.1.273 이상, 계정 로그인).
 
+이미 다른 AI 나 Claude Code 를 쓰고 있었다면, 설치한 뒤 [switching.md](switching.md) 를 이어서 보세요.
+
 ## 준비물
 
-- 이 레포 읽기 권한 (비공개 레포)
 - Claude Code: `gh auth login` 으로 GitHub 로그인이 되어 있을 것 (`gh auth status` 로 확인)
 - 회사 Google 계정 (sazo.shop)
 - Keycloak 3단계 조직 그룹 소속 (예: `/COMPANY/SAZO/DEV`). 없으면 기억 도구가 안 보입니다 — 아래 "사내 기억 연결 3단계" 참고

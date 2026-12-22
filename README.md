@@ -15,6 +15,7 @@ SAZO AX 하네스: Claude Code · Claude Desktop 에서 쓰는 사내 플러그�
 
 - **큰 그림**: [docs/design.md](docs/design.md)
 - **설치 · 사용 가이드**: [docs/guide.md](docs/guide.md)
+- **이미 AI 를 쓰던 분**: [docs/switching.md](docs/switching.md) (쓰던 메모리 · 지침 · 스킬 · 연결 옮기기)
 - **인증정보 정책**: [docs/security-policy.md](docs/security-policy.md)
 
 ## 들어 있는 것
@@ -40,6 +41,8 @@ claude plugin install ax-harness@sazo
 ```
 
 Claude Desktop: Customize > Plugins > Add marketplace → `SAZO-KR/sazo-ax-harness` → `ax-harness` 설치. 자세한 순서는 [가이드](docs/guide.md)를 보세요.
+
+Claude Code · ChatGPT 등을 이미 쓰고 있었다면, 설치한 뒤 [옮기기 가이드](docs/switching.md)로 쌓아 둔 메모리와 지침을 가져오세요.
 
 ## 같이 작업하기
 
