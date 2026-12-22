@@ -26,7 +26,7 @@ argument-hint: "[이슈 ID, 예: BE-1234]"
 - 이 세션 ID 가 `session_id` 인 상태 파일이 이미 있으면 멈춘다. 그 이슈를 닫을지 묻는다(세션당 한 이슈).
 - `issues/$ARGUMENTS.json` 이 이미 있으면 넘겨받기다(`/clear` 뒤 재개, 다른 세션에서 이어받기). 이슈 · 완료 기준 · `session_id` 를 보이고 넘겨받을지 묻는다. 승인되면 `session_id` 만 이 세션 ID 로 바꾸고 BOUND 를 건너뛴다.
 - 새 이슈인데 상태 파일이 이미 3개면 멈춘다. 목록을 보이고 하나를 먼저 닫을지 묻는다.
-- 이슈를 Linear 에서 읽는다(`get_issue`). 없으면 사용자에게 고르게 한다.
+- 이슈를 Linear 에서 읽는다(`RetrieveEntities`, 부르는 법은 `linear-intake` 의 "Linear 도구 부르는 법"). 없으면 사용자에게 고르게 한다.
 - 조직 설정의 필수 필드 중 빈 것이 있으면 멈추고 `linear-intake` 보강 모드(`/ax-harness:linear-intake <ID>`)로 먼저 채운다.
 - 개인 기억에서 이 이슈 · 관련 결정을 `recall` 한다(이슈 ID · 제목 키워드). 나온 것이 있으면 BOUND 에 참고로 보인다.
 - 필드가 다 차면 상태를 조직 설정 `start_status`(보통 In Progress)로 바꾼다.

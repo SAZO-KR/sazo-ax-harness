@@ -30,6 +30,7 @@ export function mergeCatalog(company: ConnectorSource[], personal: PersonalConne
       origin: 'company' as const,
       match: s.tool_match!.map(m => m.toLowerCase()),
       signature: s.signature ?? [],
+      example: s.example,
       rules: [...(s.rules ?? []), ...(personal?.extra_rules?.[s.id] ?? [])],
       confirm: s.confirm_tools ?? [],
       link: s.link,
@@ -130,7 +131,8 @@ export function connectorsSection(rows: ConnectorRow[], servers: Server[], tools
     const gw = connectedPaths(servers, r, tools).find(p => p.gateway && [...toolsOf(tools, p.name)].some(t => t.startsWith(`${r.id}-`)))
     if (gw && toolsOf(tools, gw.name).has('call_tool')) {
       // /mcp/proxy: 하위 서버 도구가 이름으로 안 보이고 search_tools → call_tool 로만 부른다
-      const eg = r.signature[0] ? `\`${r.id}-${r.signature[0]}\`` : `\`${r.id}-<도구 이름>\``
+      const ex = r.example ?? r.signature[0]
+      const eg = ex ? `\`${r.id}-${ex}\`` : `\`${r.id}-<도구 이름>\``
       lines.push(`  - 회사 기준 경로는 LiteLLM 게이트웨이(${gw.name})다. 이 게이트웨이는 도구를 이름으로 내놓지 않는다: search_tools 에 \`${r.id}-<도구 이름>\`(예: ${eg})을 넣어 tool_id 를 받고, 인자가 헷갈리면 get_tool_schema 로 본 뒤 call_tool {tool_id, arguments} 로 부른다. claude.ai 기본 커넥터에 같은 서비스가 보여도 게이트웨이 쪽을 쓴다.`)
     } else if (gw) {
       lines.push(`  - 회사 기준 경로는 LiteLLM 게이트웨이(${gw.name})다. 같은 도구가 claude.ai 기본 커넥터에도 보이면 게이트웨이 쪽, 이름이 \`${r.id}-\` 로 시작하는 도구를 쓴다. ToolSearch 로 찾을 때도 \`${r.id}-<도구 이름>\` 으로 찾는다.`)
@@ -204,7 +206,7 @@ export async function ensureDiscovered($: EngineInterface, force = false): Promi
   for (const t of Object.values(banks?.tiers ?? {})) {
     if (t.server_match) names.push(`${t.server_match}-recall`, `${t.server_match}-list_banks`)
   }
-  names.push('linear-list_issues', 'linear-list_cycles', 'linear-get_notifications')
+  names.push('linear-ListIssues', 'linear-ListTeams', 'linear-ListCycles', 'linear-ListInboxNotifications')
   await discover($, key, names, subs)
   return true
 }
@@ -277,7 +279,7 @@ export async function gatewaySubs($: EngineInterface): Promise<GatewaySub[]> {
     .sort((a, b) => (order.indexOf(a.key) + 1 || 99) - (order.indexOf(b.key) + 1 || 99))
 }
 
-/** 위젯 호출: 게이트웨이면 도구 이름에 하위 서버 접두가 붙는다 (list_issues → linear-list_issues) */
+/** 위젯 호출: 게이트웨이면 도구 이름에 하위 서버 접두가 붙는다 (ListIssues → linear-ListIssues) */
 export async function resolveCall($: EngineInterface, server: string, tool: string): Promise<{ server: string; tool: string }> {
   const name = await resolveServerName($, server)
   // 서버 목록 이름("claude.ai Sazo MCP")과 도구 표기("claude_ai_Sazo_MCP")가 달라도 같은 서버로 본다

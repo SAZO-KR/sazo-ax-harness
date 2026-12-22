@@ -11,7 +11,8 @@ description: AX 하네스가 쓰는 원천(사내 기억 Hindsight · Linear · 
 ## 게이트웨이는 도구를 찾아서 부른다
 
 LiteLLM 커넥터(`/mcp/proxy`)는 하위 서버 도구를 이름으로 내놓지 않고 `search_tools` · `get_tool_schema` · `call_tool` 세 개만 보인다.
-- 찾기: `search_tools {query}` 에 정확한 이름 `<하위서버>-<도구>`(예: `linear-list_teams`, `hindsight_org-list_banks`)를 넣으면 그 도구가 1순위로 `tool_id` 와 함께 나온다. 결과는 최대 5개.
+- 찾기: `search_tools {query}` 에 `<하위서버>-<도구>`(예: `linear-ListTeams`, `hindsight_org-list_banks`)를 넣어 `tool_id` 를 받는다. 의미 검색이고 결과는 최대 5개라, 정확한 이름을 넣어도 안 나올 수 있다. 그때는 "이름 + 하는 일"(예: `linear-ListIssues list issues from a view`)로 한 번 더 찾는다.
+- 하위 서버 연결 판정은 그 이름(`linear-` 등)으로 시작하는 도구가 하나라도 나오는지로 한다. 특정 도구 이름 하나가 안 나온다고 연결 안 됨으로 보지 않는다.
 - 부르기: `call_tool {tool_id, arguments}`. 인자가 헷갈리면 `get_tool_schema {tool_id}`.
 - 로그인 안 한 하위 서버의 도구는 검색에 안 나온다. 넣은 이름과 같은 이름이 결과에 없으면 그 하위 서버는 연결 안 됨이다.
 

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { Catalog, CatalogWidget } from '../types'
 import { CATALOG } from '../hooks/catalog'
-import { applyEdit, catalogProblems, kstDate, linearCycle, linearInbox, linearNow, linearTeam, recallLines, resolveWidgets, toV2 } from '../hooks/widgets'
+import { applyEdit, catalogProblems, kstDate, linearCycle, linearInbox, linearNow, linearTeam, recallLines, resolveWidgets, toIssues, toV2 } from '../hooks/widgets'
 
 const DAY = 86_400_000
 // 2026-12-16(수) 12:00 KST
@@ -153,4 +153,31 @@ test('내 Linear 알림: 안 읽은 것만, 멘션 · 할당 칸, 우선 먼저 
   expect(r.items[0]!.note).toBe('bokyeong.seo mentioned you · 22시간 전')
   expect(r.line).toBe('안 읽음 2 · 멘션 1 · 할당 1')
   expect(linearInbox([], {}, now).line).toBe('안 읽은 알림 없음')
+})
+
+// 2026-12-22 실측: 새 Linear MCP(ListIssues · ListInboxNotifications · ListCycles) 응답 모양
+test('새 Linear 응답: 담당자 객체는 이름으로, 목록엔 UUID 대신 SHOP-47 같은 키', () => {
+  const issues = toIssues({ totalCount: 1, issues: [
+    { id: '24b1adea-ea6e-4842-a680-27d708d68b2b', identifier: 'SHOP-47', title: '쿠폰 재배분', status: 'In Progress', statusType: 'started', startedAt: ago(6), updatedAt: ago(6), assignee: { id: 'u1', name: '방기준' } },
+    { id: 'x', identifier: 'BE-1', title: '담당 없음', status: 'Todo', statusType: 'unstarted', assignee: null },
+  ] })
+  expect(issues[0]!.assignee).toBe('방기준')
+  expect(issues[1]!.assignee).toBe(null)
+  expect(toIssues(null)).toEqual([])
+  const t = linearTeam(issues, {}, NOW)
+  expect(t.items[0]!.key).toBe('SHOP-47')
+  expect(t.bars).toEqual([{ label: '방기준', value: 1 }])
+})
+
+test('새 Linear 알림: isUnread · 받은편지함 링크 · 대상 키', () => {
+  const r = linearInbox([
+    { type: 'issueStatusChanged', category: 'statusChanges', title: '시간대별 쿠폰', isUnread: true, createdAt: ago(1), inboxUrl: 'https://linear.app/x/issue/SHOP-58/notification/1', subject: { identifier: 'SHOP-58' } },
+    { type: 'issueMention', category: 'mentions', title: '읽은 멘션', isUnread: false, createdAt: ago(1) },
+  ], {}, NOW)
+  expect(r.tiles[0]).toEqual({ label: '안 읽음', value: 1 })
+  expect(r.items[0]).toMatchObject({ key: 'SHOP-58', url: 'https://linear.app/x/issue/SHOP-58/notification/1' })
+})
+
+test('새 Linear 사이클: 제목 대신 name', () => {
+  expect(linearCycle([{ name: '12월 2주', endsAt: new Date(NOW + 3 * DAY).toISOString(), completedIssueCountHistory: [1, 4], issueCountHistory: [9, 10] }], NOW)?.line).toBe('12월 2주 · 완료 4/10 · 3일 남음')
 })

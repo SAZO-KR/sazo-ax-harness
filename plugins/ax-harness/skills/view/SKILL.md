@@ -24,7 +24,7 @@ description: AX 하네스 화면(상태줄 · 입력창 위 띠 · /ax-view 패�
 |---|---|---|
 | `memory` | 사내 기억 연결 단계 한 줄 | 없음 |
 | `servers` | MCP 서버 상태별 개수 막대 | 없음 |
-| `mcp` | MCP 읽기 도구 결과를 필드 값별로 센 막대 (예: Linear 내 이슈 상태별) | `server`(/mcp 에 보이는 이름. LiteLLM 커넥터면 `claude.ai Sazo MCP`) · `tool`(LiteLLM 커넥터면 `linear-list_issues` 처럼 하위 서버 이름을 붙인 읽기 도구. 하네스가 찾아서 부른다) · `args` · `items`(목록 키) · `groupBy`(셀 필드). Claude Code 세션에서만 수집 |
+| `mcp` | MCP 읽기 도구 결과를 필드 값별로 센 막대 (예: Linear 내 이슈 상태별) | `server`(/mcp 에 보이는 이름. LiteLLM 커넥터면 `claude.ai Sazo MCP`) · `tool`(LiteLLM 커넥터면 `linear-ListIssues` 처럼 하위 서버 이름을 붙인 읽기 도구. 하네스가 찾아서 부른다. 인자는 `get_tool_schema` 로 확인하고 한 번 실행해 본 뒤 넣는다. 예: 내 Linear 이슈는 `args: {view: {type: All}, filter: {assignee: {$is: current}}, limit: 50}`) · `args` · `items`(목록 키) · `groupBy`(셀 필드). Claude Code 세션에서만 수집 |
 | `bars` | 막대 차트 | `command` 가 `[{"label": "...", "value": 숫자}]` JSON 을 출력 |
 | `text` | 한 줄 | `command` 출력의 첫 줄 |
 | `linear-now` · `linear-team` · `linear-cycle` · `linear-inbox` | 숫자 칸 · 급한 목록 · 사이클 진행 · 안 읽은 알림 | 회사 위젯으로만 쓴다(`use`) |

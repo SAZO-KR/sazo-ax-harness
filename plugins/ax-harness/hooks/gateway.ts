@@ -6,7 +6,8 @@ import { mcpJson } from './widgets'
 
 // Sazo MCP(LiteLLM 게이트웨이) /mcp/proxy 주소: 하위 서버 도구 320개를 이름으로 내놓지 않고
 // search_tools · get_tool_schema · call_tool 세 개만 내놓는다 (2026-12-16 실측).
-// - search_tools {query} → [{tool_id, name, description, score}] 최대 5개. 정확한 이름으로 찾으면 그 도구가 1순위
+// - search_tools {query} → [{tool_id, name, description, score}] 최대 5개. 의미 검색이라 정확한 이름을 넣어도 상위 5개에 없을 수 있다
+//   (2026-12-22 실측: linear-ListIssues). 그래서 이름으로 못 찾으면 connections.json 의 gateway_hints 문구로 한 번 더 찾는다
 // - call_tool {tool_id, arguments}. tool_id 는 알 수 없는 문자열(세션이 바뀌어도 같았다). 이름을 넣으면 거절
 // - 로그인 안 한 하위 서버의 도구는 검색에 안 나온다 → 이름 앞부분(<하위서버>-)으로 연결 여부를 본다
 // 하네스는 찾은 이름 ↔ id 를 세션 상태에 모아, 연결 판정 · 위젯 호출 · 실행 전 확인에 쓴다.
@@ -98,6 +99,16 @@ export async function nameOfId($: EngineInterface, id: string): Promise<string |
   return Object.keys(ids).find(n => ids[n] === id)
 }
 
+/** 이름으로 못 찾을 때 쓸 검색 문구 (connections.json 의 gateway_hints) */
+export async function hintsOf($: EngineInterface): Promise<Record<string, string>> {
+  try {
+    const cat = JSON.parse(await $.fs.read(`${$.plugin.root}/skills/connection-status/connections.json`)) as { gateway_hints?: Record<string, unknown> }
+    return Object.fromEntries(Object.entries(cat.gateway_hints ?? {}).filter((e): e is [string, string] => !e[0].startsWith('_') && typeof e[1] === 'string'))
+  } catch {
+    return {}
+  }
+}
+
 async function search($: EngineInterface, key: string, query: string): Promise<Hit[]> {
   const r = await $.mcp.call(key, 'search_tools', { query })
   if (r.isError) return []
@@ -113,7 +124,9 @@ export async function lookup($: EngineInterface, key: string, name: string): Pro
     if (r.isError) return 'error'
     const hits = parseHits(mcpJson(r as { content: unknown[]; structuredContent?: unknown }))
     await remember($, hits)
-    return hits.some(h => h.name === name) ? 'found' : 'missing'
+    if (hits.some(h => h.name === name)) return 'found'
+    const hint = (await hintsOf($))[name]
+    return hint && (await search($, key, hint)).some(h => h.name === name) ? 'found' : 'missing'
   } catch {
     return 'error'
   }
@@ -123,7 +136,10 @@ export async function lookup($: EngineInterface, key: string, name: string): Pro
 export async function idFor($: EngineInterface, key: string, name: string): Promise<string | undefined> {
   const known = (await read($, gateway)).ids[name]
   if (known) return known
-  return (await search($, key, name)).find(h => h.name === name)?.tool_id
+  const hit = (await search($, key, name)).find(h => h.name === name)
+  if (hit) return hit.tool_id
+  const hint = (await hintsOf($))[name]
+  return hint ? (await search($, key, hint)).find(h => h.name === name)?.tool_id : undefined
 }
 
 /** 이름으로 하위 서버 도구 부르기 */
@@ -143,7 +159,7 @@ export async function callVia($: EngineInterface, key: string, name: string, arg
 
 /**
  * 하네스가 판정 · 호출에 쓰는 이름과 하위 서버들을 미리 찾아 둔다.
- * names: 정확한 도구 이름(예: linear-list_issues), subs: 하위 서버 키(예: metabase) — 그 이름으로 찾아 앞부분이 맞는 게 나오면 연결됨
+ * names: 정확한 도구 이름(예: linear-ListIssues), subs: 하위 서버 키(예: metabase) — 그 이름으로 찾아 앞부분이 맞는 게 나오면 연결됨
  */
 let running: Promise<void> | null = null
 export function discover($: EngineInterface, key: string, names: string[], subs: string[]): Promise<void> {
@@ -152,6 +168,11 @@ export function discover($: EngineInterface, key: string, names: string[], subs:
     const before = (await read($, gateway)).ids
     const queries = [...new Set([...names.filter(n => !before[n]), ...subs])]
     await Promise.all(queries.map(q => search($, key, q).catch(() => [] as Hit[])))
+    // 이름으로 안 잡힌 것은 설명 문구로 한 번 더
+    const found = (await read($, gateway)).ids
+    const hints = await hintsOf($)
+    const retry = names.filter(n => !found[n] && hints[n]).map(n => hints[n]!)
+    await Promise.all(retry.map(q => search($, key, q).catch(() => [] as Hit[])))
     await update($, gateway, s => ({ ...s, key, at: Date.now() }))
   })().finally(() => { running = null })
   return running

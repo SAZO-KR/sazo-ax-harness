@@ -19,7 +19,18 @@ argument-hint: "[만들 일 한 줄 설명 | 기존 이슈 ID]"
 
 1. `~/.claude/ax-harness/profile.json` 의 `linear.org` · `linear.team` 을 읽는다. 없으면 `profile` 스킬로 먼저 만들자고 한다(이번만 쓸 팀을 물어 진행해도 된다).
 2. 같은 폴더의 `orgs/<linear.org>.json` 을 읽는다. 여기에 팀 · 필수 필드 · 라벨 그룹 · 분류 결정권 · 결정 게이트가 있다.
-   - 조직 설정이 없으면: 팀의 라벨 그룹을 `list_issue_labels(team, includeGroups: true)` 로 보여 주고, 필수로 볼 그룹을 사용자에게 고르게 한다. 이번 이슈에만 쓴다.
+   - 조직 설정이 없으면: 팀의 라벨 그룹을 `ListIssueLabels(view: {type: Team, team: {key}}, includeGroups: true)` 로 보여 주고, 필수로 볼 그룹을 사용자에게 고르게 한다. 이번 이슈에만 쓴다.
+
+**Linear 도구 부르는 법.** Linear 는 LiteLLM 커넥터(Sazo MCP)로 쓴다. 이 스킬에 적은 도구 이름 앞에 `linear-` 를 붙여 `search_tools` 로 `tool_id` 를 받고, `get_tool_schema` 로 인자를 확인한 뒤 `call_tool` 한다. 이름으로 안 나오면 "이름 + 하는 일"(예: `linear-ListIssues list issues from a view`)로 다시 찾는다.
+
+| 하는 일 | 도구 | 요점 |
+|---|---|---|
+| 유사 이슈 찾기 | `SearchEntities` | `entityType: Issue`, `queries` 는 배열(1~5개, 각 1~5단어). 의미 검색 |
+| 이슈 읽기 | `RetrieveEntities` | 이슈 키(BE-1234)나 URL 로. 라벨 · Estimate · 담당자는 `selectByType` 으로 |
+| 라벨 · 그룹 | `ListIssueLabels` | 팀 보기 `view: {type: Team, team: {key}}`, `includeGroups: true` |
+| 나 · 사람 | `GetCurrentUser` · `ListUsers` | 담당자는 UUID 로 넘긴다 |
+| 만들기 | `CreateIssue` | `team: {key}` · `labels: [{name}]` · `estimate: {points}` · `assignee: {id}` · `parent: {id}` · `relationships` |
+| 고치기 | `UpdateIssue` | `issue: {id}` 필수. 라벨은 `labels: [{type: add, labels: [{name}]}]` 처럼 더하기·빼기로 |
 3. 팀은 `profile.linear.team` 이 기본. 이슈 성격상 다른 팀이면(조직 설정 `teams` 안에서) 추천과 함께 묻는다.
 
 ## 1. 입력
@@ -31,8 +42,7 @@ argument-hint: "[만들 일 한 줄 설명 | 기존 이슈 ID]"
 ## 2. 유사 이슈 검색
 
 - 범위: 고른 팀, **상태 필터 없음**(Done · Canceled 포함).
-- 제목에서 키워드를 조직 설정 `search.keywords` 대로 뽑아, 키워드마다 `list_issues(team, query, limit 20)`.
-  - Linear 는 LiteLLM 커넥터로 쓴다. 이 스킬에서 `list_issues` · `save_issue` 라고 쓴 도구는 Sazo MCP 의 `search_tools` 에 `linear-list_issues` · `linear-save_issue` 를 넣어 받은 `tool_id` 로 `call_tool` 한다.
+- 제목에서 키워드를 조직 설정 `search.keywords` 대로 뽑아 `SearchEntities(entityType: Issue, queries: [키워드…])` 로 찾는다. 닫힌 이슈도 보도록 `includeArchived: true`. 결과에서 고른 팀 것만 남긴다.
 - 본문을 통째로 읽지 않는다. ID · 상태 · 수정일 · 제목만 본다.
 - 후보를 최대 `search.max_candidates` 개 표로 보이고 하나씩 관계를 묻는다: **중복 / 선행(이 일을 막음) / 후속 / 부모 / 무관**.
   - 열린 중복 → 새로 만들지 않는다. 그 이슈로 보강 모드 전환할지 묻는다.
@@ -45,9 +55,9 @@ argument-hint: "[만들 일 한 줄 설명 | 기존 이슈 ID]"
 
 | kind | 묻는 법 |
 |---|---|
-| `label_group` | `list_issue_labels(team, includeGroups: true)` 로 받아 **이름 + 부모 그룹 이름**으로 고른다. 라벨 ID 를 적어 두지 않는다. 그룹당 1개. `extra_labels` 는 요청자가 해당될 때 **추가로** 붙일지 따로 묻는다 |
+| `label_group` | `ListIssueLabels(view: {type: Team, team: {key}}, includeGroups: true)` 로 받아 **이름 + 부모 그룹 이름**으로 고른다. 라벨 ID 를 적어 두지 않는다. 그룹당 1개. `extra_labels` 는 요청자가 해당될 때 **추가로** 붙일지 따로 묻는다 |
 | `estimate` | `options` 에서. 결정권은 `decider` (보통 assignee) |
-| `assignee` | 기본 = 나(`whoami`). 다른 사람이면 `list_users` 로 확인 |
+| `assignee` | 기본 = 나(`GetCurrentUser`). 다른 사람이면 `ListUsers` 로 확인 |
 
 - 분류(라벨 그룹)의 최종 결정권은 `classification_authority` 다. 사용자 답은 제안값이며 재분류될 수 있다고 요약에 한 줄 적는다.
 - 조직 설정에 없는 라벨 · Project · Priority 는 묻지 않는다. 사용자가 먼저 말하면 반영한다.
@@ -69,9 +79,9 @@ Estimate: ... / Assignee: ...
 
 ## 5. 쓰기
 
-- 생성 모드: `save_issue` 한 번 (team · title · description · labels · estimate · assignee, 상태는 넣지 않는다). 부모는 `parentId`, 그 밖의 관계는 관계 필드로.
-- 보강 모드: 라벨은 **`addLabels`** 로 추가한다. `labels` 는 기존 라벨을 통째로 바꾸므로 쓰지 않는다. Estimate · Assignee 는 그 필드만 넘긴다.
-- 쓴 뒤 `get_issue` 로 다시 읽어 라벨 · Estimate · Assignee 가 요약과 같은지 대조해 보인다.
+- 생성 모드: `CreateIssue` 한 번 (team · title · description · labels · estimate · assignee, 상태는 넣지 않는다). 부모는 `parent`, 그 밖의 관계는 `relationships` 로. 관계 대상은 이슈 키가 아니라 UUID 라 2 에서 받은 `id` 를 쓴다.
+- 보강 모드: `UpdateIssue` 로, 라벨은 **`{type: add}`** 로 더한다. 기존 라벨을 지우지 않는다. Estimate · Assignee 는 그 필드만 넘긴다.
+- 쓴 뒤 `RetrieveEntities` 로 다시 읽어 라벨 · Estimate · Assignee 가 요약과 같은지 대조해 보인다.
 
 ## 6. STOP
 

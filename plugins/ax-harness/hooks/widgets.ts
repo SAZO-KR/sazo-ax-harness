@@ -10,7 +10,7 @@ const DAY = 86_400_000
 const KST = 9 * 3_600_000
 
 // 1. 회사 위젯 목록 검사: 읽기 도구만, 스크립트 없음
-const READ_TOOL = /^(list|get|search)_/
+const READ_TOOL = /^(list|get|search)_|^(List|Get|Search|Query|Retrieve|Describe)[A-Z]/ // 새 Linear MCP 는 ListIssues 처럼 쓴다
 const KINDS = new Set(['memory', 'servers', 'mcp', 'linear-now', 'linear-team', 'linear-cycle', 'linear-inbox'])
 export function catalogProblems(catalog: Catalog, connectorIds: string[]): string[] {
   const out: string[] = []
@@ -115,6 +115,8 @@ export function applyEdit(view: ViewSpec, edit: Edit): ViewSpec {
 // 4. Linear 판정
 export type LinearIssue = {
   id: string
+  /** 사람이 읽는 키 (SHOP-47). 새 Linear MCP 는 id 가 UUID 라 이걸 보인다 */
+  identifier?: string
   title: string
   url?: string
   status?: string
@@ -126,6 +128,19 @@ export type LinearIssue = {
 }
 
 const CLOSED = new Set(['completed', 'canceled', 'duplicate'])
+
+/** Linear ListIssues 결과 → 판정용 이슈. 담당자가 {id, name} 객체로 오면 이름만 남긴다 (2026-12 새 Linear MCP) */
+export function toIssues(json: unknown): LinearIssue[] {
+  const list = (json as { issues?: unknown } | null)?.issues
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((i): i is Record<string, unknown> => !!i && typeof i === 'object')
+    .map(i => {
+      const a = i.assignee
+      const assignee = a && typeof a === 'object' ? ((a as { name?: unknown }).name ? String((a as { name?: unknown }).name) : null) : (a as string | null | undefined)
+      return { ...(i as unknown as LinearIssue), assignee }
+    })
+}
 const DEFAULTS: Required<Omit<LinearParams, 'team'>> = { stale_started_days: 5, stale_review_days: 3, review_states: ['In Review'], list: 3 }
 
 /** KST 날짜 YYYY-MM-DD */
@@ -189,7 +204,7 @@ function itemOf(i: Judged, who?: boolean): Item {
     : group === 1 ? (i.due === 0 ? '오늘 마감' : `마감 ${i.due}일 남음`)
     : `${state} ${i.age}일째`
   const mark = group === 0 ? '⚠' : group === 1 ? '⏰' : group === 2 ? '⏸' : i.review ? '◎' : '▶'
-  return { mark, key: i.id, title: i.title, note: prefix + note, url: i.url, tone: group === 0 ? 'error' : group === 2 ? 'warning' : undefined }
+  return { mark, key: i.identifier ?? i.id, title: i.title, note: prefix + note, url: i.url, tone: group === 0 ? 'error' : group === 2 ? 'warning' : undefined }
 }
 
 function urgent(list: Judged[], n: number, who?: boolean, only?: (i: Judged) => boolean): Item[] {
@@ -235,7 +250,12 @@ export function linearTeam(issues: LinearIssue[], params: LinearParams = {}, now
   return { tiles, items, bars, line: tilesLine(tiles) }
 }
 
-export type LinearNotification = { type?: string; category?: string; title?: string; subtitle?: string; url?: string; isPriority?: boolean; createdAt?: string; readAt?: string | null; archivedAt?: string | null; snoozedUntilAt?: string | null }
+export type LinearNotification = {
+  type?: string; category?: string; title?: string; subtitle?: string; url?: string; isPriority?: boolean; createdAt?: string
+  readAt?: string | null; archivedAt?: string | null; snoozedUntilAt?: string | null
+  /** 새 Linear MCP: 안 읽음 여부 · 받은편지함 링크 · 대상(이슈면 identifier) */
+  isUnread?: boolean; inboxUrl?: string; subject?: { identifier?: string }
+}
 
 function ago(iso: string | undefined, now: number): string {
   const t = iso ? Date.parse(iso) : NaN
@@ -246,7 +266,7 @@ function ago(iso: string | undefined, now: number): string {
 
 /** 내 Linear 알림: 안 읽은 것만. 멘션 · 할당을 칸으로, 우선(isPriority) 먼저 최신순 목록 */
 export function linearInbox(list: LinearNotification[], params: LinearParams = {}, now = Date.now()): { tiles: Tile[]; items: Item[]; line: string } {
-  const open = list.filter(n => !n.readAt && !n.archivedAt && !(n.snoozedUntilAt && Date.parse(n.snoozedUntilAt) > now))
+  const open = list.filter(n => n.isUnread !== false && !n.readAt && !n.archivedAt && !(n.snoozedUntilAt && Date.parse(n.snoozedUntilAt) > now))
   const mention = (n: LinearNotification) => n.category === 'mentions' || /Mention/.test(n.type ?? '')
   const assigned = (n: LinearNotification) => n.type === 'issueAssignedToYou'
   const tiles: Tile[] = [
@@ -259,17 +279,17 @@ export function linearInbox(list: LinearNotification[], params: LinearParams = {
     .slice(0, params.list ?? 5)
     .map(n => ({
       mark: mention(n) ? '@' : assigned(n) ? '→' : '•',
-      key: /\/issue\/([A-Z0-9]+-\d+)/.exec(n.url ?? '')?.[1] ?? '',
+      key: n.subject?.identifier ?? /\/issue\/([A-Z0-9]+-\d+)/.exec(n.url ?? n.inboxUrl ?? '')?.[1] ?? '',
       title: n.title ?? '',
       note: [(n.subtitle ?? '').slice(0, 60), ago(n.createdAt, now)].filter(Boolean).join(' · '),
-      url: n.url,
+      url: n.url ?? n.inboxUrl,
       tone: n.isPriority ? 'warning' as const : undefined,
     }))
   const line = open.length === 0 ? '안 읽은 알림 없음' : tiles.filter(t => t.value > 0).map(t => `${t.label} ${t.value}`).join(' · ')
   return { tiles, items, line }
 }
 
-export type LinearCycle = { title?: string; number?: number; startsAt?: string; endsAt?: string; completedIssueCountHistory?: number[]; issueCountHistory?: number[] }
+export type LinearCycle = { title?: string; name?: string; number?: number; startsAt?: string; endsAt?: string; completedIssueCountHistory?: number[]; issueCountHistory?: number[] }
 
 export function linearCycle(cycles: LinearCycle[], now = Date.now()): { tiles: Tile[]; line: string } | null {
   const c = cycles[0]
@@ -278,7 +298,7 @@ export function linearCycle(cycles: LinearCycle[], now = Date.now()): { tiles: T
   const all = c.issueCountHistory?.at(-1) ?? 0
   const left = c.endsAt ? Math.max(0, Math.ceil((Date.parse(c.endsAt) - now) / DAY)) : 0
   const tiles: Tile[] = [{ label: '완료', value: done }, { label: '전체', value: all }, { label: '남은 날', value: left }]
-  return { tiles, line: `${c.title ?? '사이클'} · 완료 ${done}/${all} · ${left}일 남음` }
+  return { tiles, line: `${c.title ?? c.name ?? (c.number ? `사이클 ${c.number}` : '사이클')} · 완료 ${done}/${all} · ${left}일 남음` }
 }
 
 // 5. MCP 결과에서 JSON 꺼내기: 구조화 결과가 있으면 그것, 없으면 첫 text 블록

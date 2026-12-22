@@ -105,7 +105,7 @@ AX 하네스 패널(`/ax-view` 현황 탭)과 입력창 위 띠를 위젯 단위
  ◎ DEV-149  리뷰 체크리스트 반영    리뷰 2일째
 ```
 
-- 데이터: `list_issues` (담당자 = 나, 250개). 완료 · 취소 · 중복은 받은 뒤 뺀다. 갱신 1회에 호출 1번.
+- 데이터: `ListIssues` (`view: All`, 담당자 = 나, 열린 것만). 50개씩 넘겨 받아 250개에서 멈춘다. 완료 · 취소 · 중복은 `statusType` 필터로 서버에서 뺀다.
 - 분류 (상태 `type` 과 이름으로):
 
 | 칸 | 기준 |
@@ -129,11 +129,11 @@ AX 하네스 패널(`/ax-view` 현황 탭)과 입력창 위 띠를 위젯 단위
 
 ### 6.3 이번 사이클 (`linear-cycle`, 모두)
 
-- 현재 사이클의 완료 · 전체 · 남은 날 숫자 칸 + 진행 막대 하나 (`list_cycles` type current). 팀은 6.2 와 같이 정한다.
+- 현재 사이클의 완료 · 전체 · 남은 날 숫자 칸 + 진행 막대 하나 (`ListCycles` `selector: active`). 팀은 6.2 와 같이 정한다.
 
 ### 6.3a 내 알림 (`linear-inbox`, 모두)
 
-- 안 읽은 Linear 알림(`get_notifications` unreadOnly)의 안 읽음 · 멘션 · 할당 숫자 칸과, 우선(isPriority) 먼저 최신순 5개. 할당 이슈만 보는 `linear-now` 에 안 잡히는 멘션 전달을 놓치지 않기 위한 칸이다. 읽음 처리는 하지 않는다.
+- 안 읽은 Linear 알림(`ListInboxNotifications` `isUnread: true`)의 안 읽음 · 멘션 · 할당 숫자 칸과, 우선(isPriority) 먼저 최신순 5개. 할당 이슈만 보는 `linear-now` 에 안 잡히는 멘션 전달을 놓치지 않기 위한 칸이다. 읽음 처리는 하지 않는다.
 
 ### 6.4 첫 회사 위젯 목록
 

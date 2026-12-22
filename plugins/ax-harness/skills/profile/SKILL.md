@@ -25,7 +25,7 @@ description: 내 정보(이름·역할·챕터·Linear 팀)와 일하는 방식�
 | `name` · `role` | 워크스페이스에 `.user-meta` 가 있으면 그 값을 추천 |
 | `chapter_bank` | 부서 `list_banks` 결과에서 고른다 (dev, operations, product, ...) |
 | `linear.org` | `skills/linear-intake/orgs/` 의 파일 이름 중 하나. 맞는 게 없으면 비워 두고 "조직 설정 없음 — linear-intake 가 팀 라벨을 그때그때 조회" 라고 알린다 |
-| `linear.team` | Linear `list_issues(assignee: me, updatedAt: -P30D)` 에서 가장 많이 나온 팀을 추천. 조직 설정의 `teams` 에 있는지 대조 |
+| `linear.team` | Linear `ListIssues(view: {type: All}, filter: {assignee: {$is: current}, updatedAt: {$after: -P30D}}, select: {team: true})` 에서 가장 많이 나온 팀 키를 추천. 조직 설정의 `teams` 에 있는지 대조 |
 
 요약을 한 블록으로 보이고 OK 를 받은 뒤 쓴다.
 
