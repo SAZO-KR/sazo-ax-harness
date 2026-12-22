@@ -18,8 +18,10 @@ argument-hint: "[만들 일 한 줄 설명 | 기존 이슈 ID]"
 ## 0. 준비 — 조직 설정
 
 1. `~/.claude/ax-harness/profile.json` 의 `linear.org` · `linear.team` 을 읽는다. 없으면 `profile` 스킬로 먼저 만들자고 한다(이번만 쓸 팀을 물어 진행해도 된다).
-2. 같은 폴더의 `orgs/<linear.org>.json` 을 읽는다. 여기에 팀 · 필수 필드 · 라벨 그룹 · 분류 결정권 · 결정 게이트가 있다.
+2. `${CLAUDE_SKILL_DIR}/orgs/<linear.org>.json` 을 읽는다(이 스킬 폴더 안이다. `profile.json` 이 있는 `~/.claude/ax-harness/` 에는 없다). 여기에 팀 · 필수 필드 · 라벨 그룹 · 분류 결정권 · 결정 게이트가 있다.
    - 조직 설정이 없으면: 팀의 라벨 그룹을 `ListIssueLabels(view: {type: Team, team: {key}}, includeGroups: true)` 로 보여 주고, 필수로 볼 그룹을 사용자에게 고르게 한다. 이번 이슈에만 쓴다.
+   - 조직 설정에 `policy_skill` 이 있으면 그 이름의 스킬을 `Skill` 로 불러 먼저 읽는다(스킬 목록에 `<이름>` 또는 `<이름>:<이름>` 으로 보인다). 팀 · 필수 필드 · 값 고르는 법은 정책을 따르고, 조직 설정과 다르면 정책이 우선이다.
+   - 정책 스킬이 설치돼 있지 않으면 조직 설정만으로 진행하고, `skill-hub` 스킬로 설치할 수 있다고 한 줄 알린다.
 
 **Linear 도구 부르는 법.** Linear 는 LiteLLM 커넥터(Sazo MCP)로 쓴다. 이 스킬에 적은 도구 이름 앞에 `linear-` 를 붙여 `search_tools` 로 `tool_id` 를 받고, `get_tool_schema` 로 인자를 확인한 뒤 `call_tool` 한다. 이름으로 안 나오면 "이름 + 하는 일"(예: `linear-ListIssues list issues from a view`)로 다시 찾는다.
 
@@ -30,6 +32,7 @@ argument-hint: "[만들 일 한 줄 설명 | 기존 이슈 ID]"
 | 라벨 · 그룹 | `ListIssueLabels` | 팀 보기 `view: {type: Team, team: {key}}`, `includeGroups: true` |
 | 나 · 사람 | `GetCurrentUser` · `ListUsers` | 담당자는 UUID 로 넘긴다 |
 | 만들기 | `CreateIssue` | `team: {key}` · `labels: [{name}]` · `estimate: {points}` · `assignee: {id}` · `parent: {id}` · `relationships` |
+| 코멘트 | `PostComment` | 이슈 코멘트. 인자는 스키마로 확인 |
 | 고치기 | `UpdateIssue` | `issue: {id}` 필수. 라벨은 `labels: [{type: add, labels: [{name}]}]` 처럼 더하기·빼기로 |
 3. 팀은 `profile.linear.team` 이 기본. 이슈 성격상 다른 팀이면(조직 설정 `teams` 안에서) 추천과 함께 묻는다.
 
@@ -37,6 +40,7 @@ argument-hint: "[만들 일 한 줄 설명 | 기존 이슈 ID]"
 
 - `$ARGUMENTS` 가 이슈 ID(예: BE-1234) → **보강 모드**: 이슈를 읽고 빈 필수 필드만 3 에서 묻는다. 2 는 제목으로 돌린다.
 - 그 외 → **생성 모드**: 제목 후보 한 줄과 "무엇을 · 왜" 두세 줄을 제시하고 확인받는다.
+- 이미 끝난 일을 올리는 경우 → 생성 모드로 하되, 정책 스킬에 사후 기록 규칙이 있으면 그 항목도 3 에서 함께 묻고 5 에서 코멘트로 남긴다.
 - 비어 있으면 무엇을 이슈로 만들지 묻는다.
 
 ## 2. 유사 이슈 검색
@@ -51,7 +55,7 @@ argument-hint: "[만들 일 한 줄 설명 | 기존 이슈 ID]"
 
 ## 3. 필수 필드 인터뷰
 
-조직 설정 `required_fields` 순서대로 묻는다. `required: false` 는 기본값을 보이기만 하고 넘어간다.
+조직 설정 `required_fields` 순서대로 묻는다. `required: false` 는 기본값을 보이기만 하고 넘어간다. 단, 정책 스킬이 필수로 정한 필드는 묻는다.
 
 | kind | 묻는 법 |
 |---|---|
