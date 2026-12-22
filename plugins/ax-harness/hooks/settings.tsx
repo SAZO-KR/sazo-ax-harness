@@ -1,8 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { ConnectorRow, ConnectorSource, PersonalConnectors, PaneSettings, Profile, SecretRecipe } from '../types'
-import { loadRecipes, loadRegistry, removeSecret, setSecret } from './secret'
+import type { ConnectorRow, ConnectorSource, PersonalConnectors, PaneSettings, Profile, SecretForm, SecretRecipe } from '../types'
+import { fillStep, loadRecipes, loadRegistry, nextStep, removeSecret, setSecret } from './secret'
+import type { FormStep } from './secret'
 import { callVia, discover, gatewayState, hitsFromResult, nameOfId, proxyKey, remember, sameServer } from './gateway'
 import { mcpJson, recallLines } from './widgets'
 
@@ -610,7 +611,11 @@ export async function renderTab($: EngineInterface, els: Els, tab: string, memor
   }
 
   if (tab === '인증') {
-    const recipes = Object.values(await loadRecipes($))
+    const byName = await loadRecipes($)
+    const recipes = Object.values(byName)
+    const form = s.secretForm
+    const formOf = (service?: string) => form && (service ? form.recipe && form.service === service : !form.recipe)
+      ? secretFormView($, els, form, form.recipe ? byName[form.service ?? ''] : undefined) : null
     const reg = await loadRegistry($)
     const entries = Object.values(reg.entries)
     const mine = entries.filter(x => !recipes.some(r => r.service === x.service && !r.environments['*']))
@@ -622,7 +627,14 @@ export async function renderTab($: EngineInterface, els: Els, tab: string, memor
             {r.scope === 'org'
               ? <Text size="footnote" dimColor>회사 키 · {r.mcp ? `${r.mcp} 로 연결` : '담당자에게 문의'}</Text>
               : Object.keys(r.environments).map(env => {
-                if (env === '*') return <Text key={`${r.service}-any`} size="footnote" dimColor>주소가 사람마다 달라 대화로 등록: "{r.title} 등록해줘"</Text>
+                if (env === '*') {
+                  return (
+                    <Box key={`${r.service}-any`} flexDirection="row" justifyContent="space-between" alignItems="center">
+                      <Text size="footnote" dimColor>주소가 사람마다 다름</Text>
+                      <Button key={`set-${r.service}-any`} plain label="+ 등록" onPress={() => void startForm($, { recipe: true, service: r.service })} />
+                    </Box>
+                  )
+                }
                 const has = reg.entries[`${r.service}/${env}`]
                 return (
                   <Box key={`${r.service}-${env}`} flexDirection="row" justifyContent="space-between" alignItems="center">
@@ -631,15 +643,16 @@ export async function renderTab($: EngineInterface, els: Els, tab: string, memor
                       <Text>{env}</Text>
                     </Box>
                     <Box flexDirection="row" gap={1}>
-                      <Button key={`set-${r.service}-${env}`} plain label={has ? '교체' : '등록'} onPress={() => void register($, r, env)} />
+                      <Button key={`set-${r.service}-${env}`} plain label={has ? '교체' : '등록'} onPress={() => void startForm($, { recipe: true, service: r.service, env })} />
                       {has ? <Button key={`rm-${r.service}-${env}`} plain label="삭제" onPress={() => void remove($, r.service, env)} /> : null}
                     </Box>
                   </Box>
                 )
               })}
+            {formOf(r.service)}
           </Box>
         )))}
-        {card(els, 'mine', '내가 추가', mine.length ? mine.map(x => (
+        {card(els, 'mine', '내가 추가', mine.length || formOf() ? [...mine.map(x => (
           <Box key={`${x.service}/${x.env}`} flexDirection="row" justifyContent="space-between" alignItems="center">
             <Box flexDirection="column" flexShrink={1}>
               <Text weight="medium">{x.service} · {x.env}</Text>
@@ -650,8 +663,8 @@ export async function renderTab($: EngineInterface, els: Els, tab: string, memor
               <Button key={`del-${x.service}-${x.env}`} plain label="삭제" onPress={() => void remove($, x.service, x.env)} />
             </Box>
           </Box>
-        )) : <Text size="footnote" dimColor>없음</Text>,
-        <Button key="new-secret" plain label="+ 추가" onPress={() => void $.prompt.fill({ text: '인증정보 새로 추가해줘. 서비스: ' })} />)}
+        )), formOf()] : <Text size="footnote" dimColor>없음</Text>,
+        form && !form.recipe ? null : <Button key="new-secret" plain label="+ 추가" onPress={() => void startForm($, { recipe: false })} />)}
         <Text size="footnote" dimColor>값은 Mac 입력창으로만 받고 키체인에만 둡니다.</Text>
         {foot}
       </Box>
@@ -727,20 +740,75 @@ function resultText(r: { deny: string } | { result: string }): string {
   return 'deny' in r ? r.deny : r.result
 }
 
-async function register($: EngineInterface, recipe: SecretRecipe, env: string): Promise<void> {
-  const params: Record<string, string> = {}
-  for (const [key, p] of Object.entries(recipe.params ?? {})) {
-    if (!p.options || p.options.length < 2 || p.options.length > 4) {
-      await $.prompt.fill({ text: `${recipe.title} ${env} 등록해줘` }) // 고를 값이 자유 입력이면 대화로
-      return note($, `${p.label} 이 필요해 대화로 넘겼습니다. 입력창을 확인하세요.`)
-    }
-    try {
-      params[key] = await $.ui.ask(`${recipe.title}: ${p.label}?`, p.options)
-    } catch {
-      return note($, '취소했습니다.')
-    }
+// 인증 등록 폼: 비밀이 아닌 칸만 패널에서 채우고, 다 차면 Mac 입력창으로 값을 받는다
+async function startForm($: EngineInterface, form: SecretForm): Promise<void> {
+  await advance($, form)
+}
+
+async function submitStep($: EngineInterface, step: FormStep, raw: string): Promise<void> {
+  const { secretForm: form } = await read($, settings)
+  const recipes = await loadRecipes($)
+  // 늦게 온 입력(이미 지난 칸 · 닫힌 폼)은 버린다
+  if (!form || nextStep(form, form.recipe ? recipes[form.service ?? ''] : undefined) !== step) return
+  await advance($, fillStep(form, step, raw, { recipes, reg: await loadRegistry($) }))
+}
+
+async function advance($: EngineInterface, form: SecretForm): Promise<void> {
+  const recipe = form.recipe ? (await loadRecipes($))[form.service ?? ''] : undefined
+  if (form.error || nextStep(form, recipe)) {
+    return update($, settings, x => ({ ...x, secretForm: form, note: undefined })).then(() => undefined)
   }
-  await note($, resultText(await setSecret($, { service: recipe.service, env, params })))
+  await update($, settings, x => ({ ...x, secretForm: undefined, note: 'Mac 입력창에 값을 붙여 넣고 저장을 누르세요.' }))
+  await note($, resultText(await setSecret($, { service: form.service, env: form.env, hosts: form.hosts, params: form.params, auth: form.auth })))
+}
+
+const METHODS: [NonNullable<SecretForm['method']>, string][] = [
+  ['bearer', 'Bearer 토큰 (가장 흔함)'],
+  ['header', '헤더 이름 직접 지정'],
+  ['query', '주소 뒤에 붙이기 (?key=)'],
+  ['basic', '아이디 · 비밀번호 (Basic)'],
+]
+
+function secretFormView($: EngineInterface, els: Els, form: SecretForm, recipe?: SecretRecipe): RenderChildren {
+  const { Box, Text, Button, Input } = els
+  const step = nextStep(form, recipe)
+  if (!step) return null
+  const send = (v: string) => void submitStep($, step, v)
+  const param = step.startsWith('param:') ? recipe?.params?.[step.slice(6)] : undefined
+  const choices: [string, string][] | undefined = step === 'method' ? METHODS : param?.options?.map(o => [o, o])
+  const ask: Record<string, [string, string]> = {
+    service: ['이름', '예: my-api'],
+    env: ['구분할 이름', recipe?.service === 'elasticsearch' ? '클러스터 이름, 예: korea-shop' : '예: prod'],
+    hosts: ['키를 보낼 주소', '예: api.example.com (여러 개는 쉼표로)'],
+    authName: form.method === 'query' ? ['파라미터 이름', '예: key'] : ['헤더 이름', '예: X-API-Key'],
+  }
+  const [label, placeholder] = param ? [param.label, ''] : ask[step] ?? ['인증 방식', '']
+  const done = [form.service, form.env, form.hosts?.join(', ')].filter(Boolean).join(' · ')
+  const title = recipe?.title ?? '인증정보'
+  return (
+    <Box key="secret-form" flexDirection="column" rowGap={0}>
+      {done ? <Text size="footnote" dimColor>{done}</Text> : null}
+      {(recipe?.constraints ?? []).map((c, i) => <Text key={`c-${i}`} size="footnote" dimColor>· {c}</Text>)}
+      {recipe?.how_to_get ? <Text size="footnote" dimColor>· 발급: {recipe.how_to_get}</Text> : null}
+      {choices
+        ? (
+          <Box flexDirection="column">
+            <Text>{label}</Text>
+            {choices.map(([v, l]) => <Button key={`pick-${v}`} label={l} onPress={() => send(v)} />)}
+          </Box>
+        )
+        : <Input key={`secret-${step}`} label={label} placeholder={placeholder} autoFocus onSubmit={send} />}
+      {form.error ? <Text size="footnote" color="error">{form.error}</Text> : null}
+      <Text size="footnote" dimColor>키 값은 여기에 넣지 마세요. 마지막에 Mac 입력창이 따로 뜹니다.</Text>
+      <Box flexDirection="row" gap={1}>
+        <Button key="secret-cancel" plain label="취소" onPress={() => void update($, settings, x => ({ ...x, secretForm: undefined }))} />
+        <Button key="secret-chat" plain label="대화로 등록" onPress={async () => {
+          await update($, settings, x => ({ ...x, secretForm: undefined }))
+          await $.prompt.fill({ text: `${title} 등록해줘` })
+        }} />
+      </Box>
+    </Box>
+  )
 }
 
 async function replace($: EngineInterface, service: string, env: string): Promise<void> {

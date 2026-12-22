@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { applyAuth, bashLeak, httpsHost, maskValues, parsePasswordLine, toBase64, toHex, TOOL } from '../hooks/secret'
+import { applyAuth, bashLeak, fillStep, httpsHost, maskValues, nextStep, parseHosts, parsePasswordLine, toBase64, toHex, TOOL } from '../hooks/secret'
 
 // 인증정보 모드: 값은 키체인(가짜)에만, AI 응답·명령 인자·목록 파일 어디에도 값이 없어야 한다.
 const HOME = '/h'
@@ -17,6 +17,11 @@ const RECIPE = JSON.stringify({
 const ORG = JSON.stringify({
   service: 'pg', title: 'PG', scope: 'org', mcp: 'payments', environments: { prod: { hosts: ['pg.example.com'] } },
   fields: [{ name: 'token' }], auth: { type: 'header', headers: { 'X-API-Key': '{token}' } },
+})
+
+const ANY = JSON.stringify({
+  service: 'es', title: 'ES 키', scope: 'personal', environments: { '*': { hosts: [] } },
+  fields: [{ name: 'token' }], auth: { type: 'header', headers: { Authorization: 'ApiKey {token}' } },
 })
 
 type World = {
@@ -41,13 +46,14 @@ function stub(on: Parameters<Parameters<typeof test>[1]>[1], w: World) {
   on('fs.exists', (_, e) => ({ value: String(e.path) in w.files }))
   on('fs.list', (_, e) => ({
     value: String(e.path).endsWith('/skills/secret/services')
-      ? [{ name: 'sazo-api.json', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }, { name: 'pg.json', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }]
+      ? [{ name: 'es.json', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }, { name: 'sazo-api.json', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }, { name: 'pg.json', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }]
       : [],
   }))
   on('fs.read', (_, e) => {
     const p = String(e.path)
     if (p.endsWith('/skills/secret/services/sazo-api.json')) return { value: RECIPE }
     if (p.endsWith('/skills/secret/services/pg.json')) return { value: ORG }
+    if (p.endsWith('/skills/secret/services/es.json')) return { value: ANY }
     const t = w.files[p]
     if (t === undefined) throw new Error('ENOENT')
     return { value: t }
@@ -217,4 +223,108 @@ test('차단: Bash security · printenv · 목록 파일 수정', async ($, on) 
   expect(String(c.deny)).toContain('secrets.json')
   const d = await $.tool.call({ tool: 'Bash', command: 'git status' })
   expect(d.deny).toBeUndefined()
+})
+
+test('등록 폼: 주소는 호스트만 남기고, 하나라도 틀리면 받지 않는다', () => {
+  expect(parseHosts('https://API.example.com:8443/v1?x=1')).toEqual(['api.example.com'])
+  expect(parseHosts('a.example.com, b.example.com  a.example.com')).toEqual(['a.example.com', 'b.example.com'])
+  for (const bad of ['', ' , ', 'http://api.example.com', 'https://api.example.com@evil.com', 'localhost', 'a..com', '-a.com', 'api.example.com sk-abc123', 'tok-SECRET-1234567890']) {
+    expect(parseHosts(bad)).toBe(null)
+  }
+})
+
+test('등록 폼: 이미 있는 이름 · 회사 이름은 덮어쓰지 않고, 틀린 입력을 되풀이하지 않는다', () => {
+  const known = { recipes: { 'sazo-api': JSON.parse(RECIPE) }, reg: { version: 1 as const, entries: { 'my-api/default': {} as never } } }
+  const empty = { recipe: false }
+  expect(fillStep(empty, 'service', 'my-api', known).service).toBe(undefined)
+  expect(fillStep(empty, 'service', 'sazo-api', known).service).toBe(undefined)
+  const bad = fillStep(empty, 'service', SECRET, known)
+  expect(bad.service).toBe(undefined)
+  expect(JSON.stringify(bad)).not.toContain(SECRET)
+  expect(nextStep({ recipe: true, service: 'sazo-api', env: 'qa' }, JSON.parse(RECIPE))).toBe('param:domain_type')
+  const q = fillStep({ recipe: false, service: 'x', hosts: ['a.com'], method: 'query' }, 'authName', 'key', known)
+  expect(q.auth).toEqual({ type: 'query', query: { key: '{token}' } })
+  expect(nextStep(q)).toBe(null)
+})
+
+const PANE = {
+  plugin: 'ax-harness', component: 'Pane', requestId: 'ax-view', surface: 'desktop',
+  props: { title: 'AX 하네스', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+} as const
+
+async function openSecretTab($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], w: World) {
+  stub(on, w)
+  const prompts: string[] = []
+  on('state.get', (_, e, next) => e.plugin === 'engine' && e.key === 'servers' ? { value: { value: [], version: 1 } } : next(e))
+  on('tool.list', () => ({ value: [] }))
+  on('prompt.fill', (_, e) => { prompts.push(e.text); return { isFilled: true, text: e.text, cursor: e.text.length } as never })
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.register', () => ({ value: { command: 'ax-view' } }))
+  on('clock.every', () => ({ value: undefined as never }))
+  on('clock.after', () => new Promise<never>(() => {}))
+  on('fs.rename', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await settle()
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'tab-인증' })
+  return { pane, prompts }
+}
+const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 5)) }
+
+test('인증 탭: + 추가 로 이름 · 주소 · 방식을 넣으면 Mac 입력창으로 값을 받아 저장한다', async ($, on) => {
+  const w = world()
+  const { pane, prompts } = await openSecretTab($, on, w)
+  await pane.press({ key: 'new-secret' })
+  await pane.input({ key: 'secret-service', text: 'my-api', kind: 'submit' })
+  await pane.input({ key: 'secret-hosts', text: 'http://api.example.com', kind: 'submit' })
+  expect(await pane.find({ type: 'Text', text: /주소 형식이 맞지 않습니다/ })).toBeTruthy()
+  await pane.input({ key: 'secret-hosts', text: 'https://api.example.com/v1', kind: 'submit' })
+  expect(w.argvs.length).toBe(0) // 다 채우기 전에는 입력창을 띄우지 않는다
+  await pane.press({ key: 'pick-header' })
+  await pane.input({ key: 'secret-authName', text: 'X-API-Key', kind: 'submit' })
+  await settle()
+  expect(w.keychain['my-api/default/token']).toBe(SECRET)
+  expect(w.argvs[0]?.join(' ')).toContain('api.example.com')
+  expect(JSON.parse(w.files[REG]!).entries['my-api/default']).toMatchObject({ hosts: ['api.example.com'], auth: { type: 'header', headers: { 'X-API-Key': '{token}' } } })
+  expect(w.files[REG]).not.toContain(SECRET)
+  expect(await pane.find({ key: 'secret-cancel' })).toBeFalsy()
+  expect(prompts).toEqual([])
+  await pane.unmount()
+})
+
+test('인증 탭: 회사 서비스는 모자란 값만 묻는다 (도메인 타입 · 클러스터 주소)', async ($, on) => {
+  const w = world()
+  const { pane, prompts } = await openSecretTab($, on, w)
+  await pane.press({ key: 'set-sazo-api-qa' })
+  await pane.input({ key: 'secret-param:domain_type', text: 'sazo-korea-shop', kind: 'submit' })
+  await settle()
+  expect(JSON.parse(w.files[REG]!).entries['sazo-api/qa'].params).toEqual({ domain_type: 'sazo-korea-shop' })
+  await pane.press({ key: 'set-es-any' })
+  await pane.input({ key: 'secret-env', text: 'korea-shop', kind: 'submit' })
+  await pane.input({ key: 'secret-hosts', text: 'es.example.com', kind: 'submit' })
+  await settle()
+  expect(w.keychain['es/korea-shop/token']).toBe(SECRET)
+  expect(prompts).toEqual([])
+  await pane.unmount()
+})
+
+test('인증 탭: 입력창 취소는 아무것도 저장하지 않고, 대화로 등록도 고를 수 있다', async ($, on) => {
+  const w = world({ dialog: null })
+  const { pane, prompts } = await openSecretTab($, on, w)
+  await pane.press({ key: 'new-secret' })
+  await pane.input({ key: 'secret-service', text: 'my-api', kind: 'submit' })
+  await pane.input({ key: 'secret-hosts', text: 'api.example.com', kind: 'submit' })
+  await pane.press({ key: 'pick-bearer' })
+  await settle()
+  expect(w.files[REG]).toBe(undefined)
+  expect(w.keychain).toEqual({})
+  expect(await pane.find({ type: 'Text', text: /취소/ })).toBeTruthy()
+  await pane.press({ key: 'set-es-any' })
+  await pane.press({ key: 'secret-chat' })
+  await settle()
+  expect(prompts).toEqual(['ES 키 등록해줘'])
+  expect(await pane.find({ key: 'secret-cancel' })).toBeFalsy()
+  await pane.unmount()
 })
