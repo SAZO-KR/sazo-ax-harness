@@ -26,7 +26,7 @@ export type WidgetSpec = {
   kind: 'memory' | 'servers' | 'mcp' | 'bars' | 'text' | 'linear-now' | 'linear-team' | 'linear-cycle' | 'linear-inbox'
   /** mcp: /mcp 에 보이는 서버 이름 (예: "claude.ai Linear") */
   server?: string
-  /** mcp: 도구 이름 (예: "list_issues"). 읽기 도구만 */
+  /** mcp: 도구 이름 (예: "linear-ListIssues"). 읽기 도구만 */
   tool?: string
   /** mcp: 도구 인자 */
   args?: Record<string, unknown>
@@ -205,6 +205,8 @@ export type ConnectorSource = {
   tool_match?: string[]
   /** 그 커넥터만 가진 도구 이름. 서버 이름이 UUID 인 표면(Desktop Code 탭)에서 도구로 찾는다 */
   signature?: string[]
+  /** 게이트웨이 부르는 법 안내에 드는 대표 도구 이름 (끝부분). 없으면 signature 첫 번째 */
+  example?: string
   /** 확인용 읽기 도구. 패널 [확인] 이 권한 창 없이 부르므로 회사 카탈로그에만 둔다 */
   probe?: { tool?: string | null; args?: Record<string, unknown> }
   /** 연결됐을 때 세션 지시문에 넣는 사용 규칙 */
@@ -234,6 +236,7 @@ export type ConnectorRow = {
   origin: 'company' | 'personal'
   match: string[]
   signature: string[]
+  example?: string
   rules: string[]
   confirm: string[]
   link?: string

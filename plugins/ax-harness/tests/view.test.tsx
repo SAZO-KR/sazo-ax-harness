@@ -155,7 +155,7 @@ test('지시문: 연결되면 memory 스킬과 bank 안내', async ($, on) => {
   expect(sec?.text).toMatch(/본문\(초안·문서·로그\)은 올리지 않고 결론과 위치만/)
   expect(sec?.text).toMatch(/hindsight_personal 의 retain/)
   expect(sec?.text).toMatch(/Claude Code 파일 메모리\(memory\/ 폴더의 md 파일\)에 쓰지 않는다/)  // 연결 판정 전에 만들어져도 게이트웨이 부르는 법은 늘 들어간다
-  expect(r.sections.find(s => s.id === 'ax-harness:gateway')?.text).toMatch(/search_tools 에 정확한 이름 <하위서버>-<도구>/)
+  expect(r.sections.find(s => s.id === 'ax-harness:gateway')?.text).toMatch(/search_tools 에 <하위서버>-<도구> 이름[\s\S]*한 번 더 찾는다/)
 })
 
 test('현황: 상위 3개만, 더보기로 나머지', async ($, on) => {
@@ -176,9 +176,9 @@ test('회사 기본 배치: 내 Linear 숫자 칸 · 급한 목록이 패널에,
   stubEngine(on)
   const due = new Date(Date.now() - 2 * 86_400_000 + 9 * 3_600_000).toISOString().slice(0, 10)
   on('mcp.call', (_, e) => ({ value: { isError: false, content: [{ type: 'text', text: JSON.stringify(
-    String(e.tool).endsWith('list_issues')
+    String(e.tool).endsWith('ListIssues')
       ? { issues: [
-        { id: 'DEV-9', title: '결제 재시도', url: 'https://linear.app/x', status: 'In Progress', statusType: 'started', dueDate: due, startedAt: new Date().toISOString() },
+        { id: '9d0c6f3a-0000-4000-8000-000000000009', identifier: 'DEV-9', title: '결제 재시도', assignee: { id: 'u1', name: '나' }, url: 'https://linear.app/x', status: 'In Progress', statusType: 'started', dueDate: due, startedAt: new Date().toISOString() },
         { id: 'DEV-8', title: '주문 API', status: 'In Progress', statusType: 'started', startedAt: new Date().toISOString() },
       ] }
       : [],

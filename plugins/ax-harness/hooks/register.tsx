@@ -7,7 +7,7 @@ import { registerSecret, registerSecretTools, SECRET_SECTION } from './secret'
 import { allToolNames, attention, callMcp, recallTool, card, ensureDiscovered, inGrace, login, markStarted, setTab as setTabTo, connectorsSection, currentTab, loadRows, loadTools, paneState, registerSettings, renderTab, renderTabs, resolveServerName, patchPane, serverForConnector, toggle } from './settings'
 import { CATALOG } from './catalog'
 import { gatewayState, lookup, proxyKey, restoreIds, sameServer } from './gateway'
-import { applyEdit, keyOf, linearCycle, linearInbox, linearNow, linearTeam, mcpJson, resolveWidgets, toV2 } from './widgets'
+import { applyEdit, keyOf, linearCycle, linearInbox, linearNow, linearTeam, mcpJson, resolveWidgets, toIssues, toV2 } from './widgets'
 import type { Edit, LinearCycle, LinearIssue, LinearNotification } from './widgets'
 
 // ax-harness 화면 모드 (Claude Code 껍데기).
@@ -94,6 +94,30 @@ async function linearCall($: EngineInterface, spec: WidgetSpec, tool: string, ar
 }
 
 const NO_TEAM = '나 탭에서 Linear 팀을 정하면 보입니다'
+
+// Linear 새 MCP(2026-12): 목록은 ListIssues 의 view + filter 로, 한 번에 50개까지라 넘기며 모은다
+const ISSUE_SELECT = { identifier: true, title: true, url: true, status: true, statusType: true, dueDate: true, startedAt: true, updatedAt: true, assignee: true }
+const OPEN = { statusType: { $not: ['completed', 'canceled', 'duplicate'] } }
+const PAGE = 50
+const MAX_ISSUES = 250
+async function listIssues($: EngineInterface, spec: WidgetSpec, args: Record<string, unknown>): Promise<LinearIssue[]> {
+  const out: LinearIssue[] = []
+  for (let skip = 0; skip < MAX_ISSUES; skip += PAGE) {
+    const page = toIssues(await linearCall($, spec, 'ListIssues', { ...args, limit: PAGE, skip, select: ISSUE_SELECT }))
+    out.push(...page)
+    if (page.length < PAGE) break
+  }
+  return out
+}
+
+const TEAM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** 프로필의 팀 키(BE) → 팀 ID. ListIssues 의 Team 보기는 ID 만 받는다 */
+async function linearTeamId($: EngineInterface, spec: WidgetSpec, team: string): Promise<string | undefined> {
+  if (TEAM_UUID.test(team)) return team
+  const json = await linearCall($, spec, 'ListTeams', { query: team, limit: PAGE })
+  const teams = (json as { teams?: { id: string; key?: string; name?: string }[] } | null)?.teams ?? []
+  return (teams.find(t => t.key?.toLowerCase() === team.toLowerCase()) ?? teams.find(t => t.name === team))?.id
+}
 async function linearTeamKey($: EngineInterface, spec: WidgetSpec): Promise<string | undefined> {
   if (spec.params?.team) return spec.params.team
   try {
@@ -114,26 +138,34 @@ async function collect($: EngineInterface, spec: WidgetSpec, memory: string): Pr
   try {
     switch (spec.kind) {
       case 'linear-now': {
-        const json = await linearCall($, spec, 'list_issues', { assignee: 'me', limit: 250 })
-        const now = linearNow(((json as { issues?: LinearIssue[] } | null)?.issues) ?? [], spec.params)
+        const issues = await listIssues($, spec, { view: { type: 'All' }, filter: { assignee: { $is: 'current' }, ...OPEN } })
+        const now = linearNow(issues, spec.params)
         return { ...base, ...now }
       }
       case 'linear-inbox': {
-        const json = await linearCall($, spec, 'get_notifications', { limit: 50, unreadOnly: true })
+        const json = await linearCall($, spec, 'ListInboxNotifications', { isUnread: true, limit: PAGE })
         return { ...base, ...linearInbox(((json as { notifications?: LinearNotification[] } | null)?.notifications) ?? [], spec.params) }
       }
       case 'linear-team': {
         const team = await linearTeamKey($, spec)
         if (!team) return { ...base, line: NO_TEAM }
-        const json = await linearCall($, spec, 'list_issues', { team, limit: 250 })
-        const t = linearTeam(((json as { issues?: LinearIssue[] } | null)?.issues) ?? [], spec.params)
+        const teamId = await linearTeamId($, spec, team)
+        if (!teamId) return { ...base, line: `Linear 팀 ${team} 을 찾지 못했습니다` }
+        const issues = await listIssues($, spec, { view: { type: 'Team', teamId, facet: 'all' }, filter: OPEN })
+        const t = linearTeam(issues, spec.params)
         return { ...base, ...t }
       }
       case 'linear-cycle': {
         const team = await linearTeamKey($, spec)
         if (!team) return { ...base, line: NO_TEAM }
-        const json = await linearCall($, spec, 'list_cycles', { teamId: team, type: 'current' })
-        const c = linearCycle(Array.isArray(json) ? json as LinearCycle[] : [])
+        const json = await linearCall($, spec, 'ListCycles', {
+          team: TEAM_UUID.test(team) ? { id: team } : { key: team },
+          selector: { type: 'active' },
+          limit: 1,
+          select: { name: true, number: true, startsAt: true, endsAt: true, completedIssueCountHistory: true, issueCountHistory: true },
+        })
+        const list = (json as { cycles?: LinearCycle[] } | null)?.cycles
+        const c = linearCycle(Array.isArray(list) ? list : Array.isArray(json) ? json as LinearCycle[] : [])
         return c ? { ...base, ...c } : { ...base, line: '진행 중인 사이클 없음' }
       }
       case 'memory':
@@ -315,8 +347,9 @@ export const GATEWAY_SECTION = [
   '# 회사 커넥터 부르는 법 (ax-harness)',
   '- Linear · Slack · Notion · 사내 기억(hindsight)은 회사 LiteLLM 커넥터(이름에 Sazo MCP 가 들어간 서버)로 쓴다. claude.ai 기본 커넥터에 같은 서비스가 보여도 이쪽을 쓴다.',
   '- 이 커넥터는 도구를 이름으로 내놓지 않고 search_tools · get_tool_schema · call_tool 세 개만 보인다. 세션 시작 직후엔 연결 중이라 안 보일 수 있으니 ToolSearch 로 search_tools 를 찾아본다.',
-  '- 부르는 법: search_tools 에 정확한 이름 <하위서버>-<도구> (예: linear-list_issues, linear-save_issue, slack-slack_send_message, notion-notion-search, hindsight_personal-recall) 를 넣어 tool_id 를 받고, 인자가 헷갈리면 get_tool_schema 로 본 뒤 call_tool {tool_id, arguments} 로 부른다. 결과는 최대 5개라 넓은 말보다 정확한 이름이 낫다.',
-  '- 넣은 이름이 결과에 없으면 그 하위 서버가 연결 안 된 것이다. 추측해서 다른 도구로 대신하지 말고 ax-harness:connection-status 로 안내한다.',
+  '- 부르는 법: search_tools 에 <하위서버>-<도구> 이름 (예: linear-ListIssues, linear-CreateIssue, slack-slack_send_message, notion-notion-search, hindsight_personal-recall) 을 넣어 tool_id 를 받고, 인자는 get_tool_schema 로 확인한 뒤 call_tool {tool_id, arguments} 로 부른다. 하위 서버의 도구 이름·인자는 바뀔 수 있으니 기억한 이름보다 검색 결과와 스키마를 믿는다.',
+  '- search_tools 는 의미 검색이고 결과는 최대 5개다. 정확한 이름을 넣어도 안 나올 수 있으니, 없으면 "<하위서버>-<도구> + 하는 일" (예: linear-ListIssues list issues from a view) 로 한 번 더 찾는다.',
+  '- 결과에 그 하위 서버 이름(<하위서버>-)으로 시작하는 도구가 하나도 없을 때만 연결 안 된 것으로 본다. 그때는 추측해서 다른 도구로 대신하지 말고 ax-harness:connection-status 로 안내한다.',
   '- 보내기 · 지우기 같은 확인 대상 도구는 call_tool 로 불러도 실행 전 확인 창이 뜬다.',
 ].join('\n')
 

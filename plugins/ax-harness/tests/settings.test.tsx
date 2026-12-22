@@ -6,9 +6,10 @@ import { brief, confirmTarget, connectorsSection, mergeCatalog, serverOf, toolsB
 const HOME = '/h'
 const COMPANY = {
   gateway_servers: { hindsight_org: '전사·부서 메모리', linear: 'Linear' },
+  gateway_hints: { _note: '이름으로 못 찾을 때 쓰는 문구', 'linear-ListIssues': 'linear-ListIssues list issues from a view with structured filtering' },
   sources: [
     { id: 'hindsight-via-litellm', name: '사내 기억', tool_match: ['litellm'], signature: ['list_banks', 'recall'] },
-    { id: 'linear', name: 'Linear', tool_match: ['Linear'], signature: ['list_teams', 'save_issue'], rules: ['intake 절차로만.'] },
+    { id: 'linear', name: 'Linear', tool_match: ['Linear'], signature: ['list_teams', 'save_issue'], example: 'ListIssues', rules: ['intake 절차로만.'] },
     { id: 'slack', name: 'Slack', tool_match: ['Slack'], signature: ['slack_send_message'], rules: ['보내기 전에 확인받는다.'], confirm_tools: ['slack_send_message'], link: 'https://claude.ai/settings/connectors' },
     { id: 'notion', name: 'Notion', tool_match: ['Notion'], rules: ['개인 초안으로 만든다.'], link: 'https://claude.ai/settings/connectors', probe: { tool: 'notion-get-self', args: {} } },
     { id: 'github', name: 'GitHub (CLI)', surface: 'claude_code' },
@@ -292,10 +293,15 @@ test('Sazo MCP 내부: 연결된 하위 서버만 한국어 이름으로 보인�
 const PROXY = 'claude_ai_Sazo_MCP'
 const PROXY_TOOLS = ['search_tools', 'get_tool_schema', 'call_tool'].map(n => ({ name: `mcp__${PROXY}__${n}`, description: '' }))
 const PROXY_SERVERS = [{ name: 'claude.ai Sazo MCP', state: 'connected' }]
-const GW_NAMES = ['linear-list_teams', 'linear-save_issue', 'linear-list_issues', 'slack-slack_send_message', 'slack-slack_send_message_draft', 'notion-notion-fetch', 'hindsight_org-list_banks', 'hindsight_org-recall']
+const GW_NAMES = ['linear-list_teams', 'linear-save_issue', 'linear-ListIssues', 'slack-slack_send_message', 'slack-slack_send_message_draft', 'notion-notion-fetch', 'hindsight_org-list_banks', 'hindsight_org-recall']
+// 의미 검색이라 정확한 이름으로는 안 나오고 설명 문구로만 나오는 도구가 있다 (2026-12-22 실측: linear-ListIssues)
+const ONLY_BY_HINT: Record<string, string> = { 'linear-ListIssues': 'list issues from a view' }
 function proxyHits(q: string) {
-  const exact = GW_NAMES.filter(n => n === q)
-  const rest = GW_NAMES.filter(n => n !== q && n.includes(q))
+  const miss = Object.keys(ONLY_BY_HINT).find(n => n === q)
+  if (miss) return GW_NAMES.filter(n => n !== miss && n.startsWith('linear-')).map(name => ({ tool_id: `id-${name}`, name, description: '', score: 1 }))
+  const hinted = Object.entries(ONLY_BY_HINT).filter(([, h]) => q.includes(h)).map(([n]) => n)
+  const exact = [...hinted, ...GW_NAMES.filter(n => n === q)]
+  const rest = GW_NAMES.filter(n => n !== q && n.includes(q) && !(n in ONLY_BY_HINT))
   const hits = [...exact, ...rest].slice(0, 5)
   return (hits.length ? hits : ['notion-notion-fetch']).map(name => ({ tool_id: `id-${name}`, name, description: '', score: 1 }))
 }
@@ -330,13 +336,16 @@ test('프록시: 시작하면 쓸 이름을 미리 찾아 연결을 판정하고
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const discovered = () => calls.some(c => c.tool === 'search_tools' && (c.args as { query: string }).query === 'linear-list_teams')
-  for (let i = 0; i < 100 && !(discovered() && calls.some(c => c.tool === 'call_tool')); i++) await new Promise(r => setTimeout(r, 5))
+  for (let i = 0; i < 100 && !(discovered() && calls.some(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'id-linear-ListIssues')); i++) await new Promise(r => setTimeout(r, 5))
   expect(discovered()).toBe(true)
-  // 기본 위젯(내 Linear)이 이름 → id → call_tool 로 불렀다
-  expect(calls).toContainEqual({ tool: 'call_tool', args: { tool_id: 'id-linear-list_issues', arguments: { assignee: 'me', limit: 250 } } })
+  // 기본 위젯(내 Linear)이 이름 → id → call_tool 로 불렀다. 이름으로 안 나와 설명 문구로 한 번 더 찾았다
+  expect(calls.some(c => c.tool === 'search_tools' && /list issues from a view/.test((c.args as { query: string }).query))).toBe(true)
+  const listed = calls.find(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'id-linear-ListIssues')
+  expect((listed?.args as { arguments: unknown } | undefined)?.arguments).toMatchObject({ view: { type: 'All' }, filter: { assignee: { $is: 'current' } }, limit: 50, skip: 0 })
   const r = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['desktop'], tools: [], outputStyle: null, traits: [] } as never)
   const rules = r.sections.find(x => x.id === 'ax-harness:connectors')?.text ?? ''
   expect(rules).toContain('search_tools 에 `linear-<도구 이름>`')
+  expect(rules).toContain('`linear-ListIssues`')
   expect(rules).toContain('call_tool {tool_id, arguments}')
   const memory = r.sections.find(x => x.id === 'ax-harness:memory')?.text ?? ''
   expect(memory).toMatch(/기억: 연결됨/)
@@ -365,7 +374,7 @@ test('프록시: 처음 찾을 때 기억 검색이 실패해도 3단계로 굳�
 })
 
 test('프록시: 예전 위젯이 끊긴 "claude.ai Linear" 를 가리켜도 게이트웨이로 부른다', async ($, on) => {
-  const view = { widgets: [{ id: 'linear-mine', kind: 'mcp', title: '내 Linear 이슈', server: 'claude.ai Linear', tool: 'list_issues', args: { assignee: 'me' }, items: 'issues', groupBy: 'status' }] }
+  const view = { widgets: [{ id: 'linear-mine', kind: 'mcp', title: '내 Linear 이슈', server: 'claude.ai Linear', tool: 'ListIssues', args: { view: { type: 'All' } }, items: 'issues', groupBy: 'status' }] }
   stub(on, { [`${HOME}/.claude/ax-harness/view.json`]: JSON.stringify(view) }, [], { servers: [...PROXY_SERVERS, { name: 'claude.ai Linear', state: 'needs-auth' }], tools: PROXY_TOOLS })
   const calls: { tool: string; args: unknown }[] = []
   on('mcp.call', (_, e) => {
@@ -376,13 +385,13 @@ test('프록시: 예전 위젯이 끊긴 "claude.ai Linear" 를 가리켜도 게
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   for (let i = 0; i < 100 && !calls.some(c => c.tool === 'call_tool'); i++) await new Promise(r => setTimeout(r, 5))
-  expect(calls).toContainEqual({ tool: 'call_tool', args: { tool_id: 'id-linear-list_issues', arguments: { assignee: 'me' } } })
+  expect(calls).toContainEqual({ tool: 'call_tool', args: { tool_id: 'id-linear-ListIssues', arguments: { view: { type: 'All' } } } })
 })
 
 test('프록시 (Desktop 모양): 서버 목록 이름이 도구 표기와 달라도 예전 위젯 · 회사 Linear 위젯 모두 게이트웨이로 부른다', async ($, on) => {
   const view = { version: 2, widgets: [
     { use: 'linear-now' },
-    { id: 'linear-mine', kind: 'mcp', title: '내 Linear 이슈', server: 'claude.ai Linear', tool: 'list_issues', args: { assignee: 'me' }, items: 'issues', groupBy: 'status' },
+    { id: 'linear-mine', kind: 'mcp', title: '내 Linear 이슈', server: 'claude.ai Linear', tool: 'ListIssues', args: { view: { type: 'All' } }, items: 'issues', groupBy: 'status' },
   ] }
   // Desktop: 계정 커넥터 서버 이름은 UUID, 끊은 기본 커넥터는 도구 없이 목록에 남는다
   const servers = [{ name: '0a1b2c3d-1111-4222-8333-944455556666', state: 'connected' }, { name: 'claude.ai Linear', state: 'connected' }]
@@ -396,14 +405,14 @@ test('프록시 (Desktop 모양): 서버 목록 이름이 도구 표기와 달�
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   for (let i = 0; i < 100 && calls.filter(c => c.tool === 'call_tool').length < 2; i++) await new Promise(r => setTimeout(r, 5))
-  expect(calls).toContainEqual({ tool: 'call_tool', args: { tool_id: 'id-linear-list_issues', arguments: { assignee: 'me' } } })
-  expect(calls).toContainEqual({ tool: 'call_tool', args: { tool_id: 'id-linear-list_issues', arguments: { assignee: 'me', limit: 250 } } })
-  expect(calls.some(c => c.tool === 'list_issues')).toBe(false)
+  expect(calls).toContainEqual({ tool: 'call_tool', args: { tool_id: 'id-linear-ListIssues', arguments: { view: { type: 'All' } } } })
+  expect(calls.some(c => c.tool === 'call_tool' && (c.args as { arguments: { filter?: unknown } }).arguments.filter !== undefined)).toBe(true) // 회사 위젯(내 Linear)
+  expect(calls.some(c => c.tool === 'ListIssues')).toBe(false)
 })
 
 test('프록시: 찾은 도구 ID 를 세션 사이에 기억해 다음 세션은 그 이름을 찾지 않는다', async ($, on) => {
   stub(on, {}, [], { servers: PROXY_SERVERS, tools: PROXY_TOOLS })
-  const saved: Record<string, unknown> = { 'gateway-ids': { 'linear-list_issues': 'old-id' } } // 지난 세션이 남긴 것 (게이트웨이 쪽에서 바뀐 ID)
+  const saved: Record<string, unknown> = { 'gateway-ids': { 'linear-ListIssues': 'old-id' } } // 지난 세션이 남긴 것 (게이트웨이 쪽에서 바뀐 ID)
   on('store.get', (_, e) => ({ value: saved[e.key] }))
   on('store.set', (_, e) => { saved[e.key] = e.value; return { value: { isSet: true, version: 1 } } as never })
   const calls: { tool: string; args: unknown }[] = []
@@ -415,10 +424,13 @@ test('프록시: 찾은 도구 ID 를 세션 사이에 기억해 다음 세션�
     return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify({ issues: [] }) }] } }
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  for (let i = 0; i < 100 && !calls.some(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'id-linear-list_issues'); i++) await new Promise(r => setTimeout(r, 5))
-  // 지난 세션 ID 를 불러왔으니 그 이름은 따로 찾지 않는다 (다른 검색 결과에 섞여 오면 새 ID 로 바뀐다)
-  expect(calls.some(c => c.tool === 'search_tools' && (c.args as { query: string }).query === 'linear-list_issues')).toBe(false)
-  expect(calls.some(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'id-linear-list_issues')).toBe(true)
+  for (let i = 0; i < 100 && !calls.some(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'id-linear-ListIssues'); i++) await new Promise(r => setTimeout(r, 5))
+  // 지난 세션 ID 를 불러왔으니 시작할 때 그 이름은 따로 찾지 않는다. 그 ID 가 낡았다는 답을 받은 뒤에야 다시 찾는다
+  const searched = calls.findIndex(c => c.tool === 'search_tools' && /linear-ListIssues/.test((c.args as { query: string }).query))
+  const stale = calls.findIndex(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'old-id')
+  expect(stale).toBeGreaterThan(-1)
+  expect(searched).toBeGreaterThan(stale)
+  expect(calls.some(c => c.tool === 'call_tool' && (c.args as { tool_id: string }).tool_id === 'id-linear-ListIssues')).toBe(true)
   // 새로 찾은 ID 가 다음 세션을 위해 남는다
-  expect((saved['gateway-ids'] as Record<string, string>)['linear-list_issues']).toBe('id-linear-list_issues')
+  expect((saved['gateway-ids'] as Record<string, string>)['linear-ListIssues']).toBe('id-linear-ListIssues')
 })
