@@ -151,7 +151,13 @@ export function fillStep(form: SecretForm, step: FormStep, raw: string, known: {
   const no = (error: string): SecretForm => ({ ...form, error })
   if (step === 'service' || step === 'env') {
     if (!NAME.test(v)) return no('영어 소문자 · 숫자 · - · _ 만 쓸 수 있습니다 (41자까지).')
-    if (step === 'service' && known.recipes[v]) return no('회사 제공 목록에 있는 서비스입니다. 위 목록에서 등록하세요.')
+    // 회사 제공 서비스 이름이면 막지 않고 그 등록 절차로 넘긴다 (주소 · 인증 방식은 레시피가 정한다)
+    const recipe = known.recipes[step === 'service' ? v : form.service ?? '']
+    if (step === 'service' && recipe) {
+      if (recipe.scope === 'org') return no('회사 키로 쓰는 서비스라 따로 등록하지 않습니다.')
+      return { recipe: true, service: v }
+    }
+    if (step === 'env' && form.recipe && recipe && !recipe.environments[v] && !recipe.environments['*']) return no('목록에 있는 환경만 고를 수 있습니다.')
     const key = step === 'service' ? entryKey(v, 'default') : entryKey(form.service!, v)
     if (known.reg.entries[key]) return no('이미 등록된 이름입니다. 아래 목록의 [교체] 를 쓰거나 다른 이름을 넣으세요.')
     return ok({ [step]: v })

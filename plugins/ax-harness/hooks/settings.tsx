@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { ConnectorRow, ConnectorSource, PersonalConnectors, PaneSettings, Profile, SecretForm, SecretRecipe } from '../types'
+import type { ConnectorRow, ConnectorSource, PersonalConnectors, PaneSettings, Profile, SecretEntry, SecretForm, SecretRecipe } from '../types'
 import { fillStep, loadRecipes, loadRegistry, nextStep, removeSecret, setSecret } from './secret'
 import type { FormStep } from './secret'
 import { callVia, discover, gatewayState, hitsFromResult, nameOfId, proxyKey, remember, sameServer } from './gateway'
@@ -618,7 +618,20 @@ export async function renderTab($: EngineInterface, els: Els, tab: string, memor
       ? secretFormView($, els, form, form.recipe ? byName[form.service ?? ''] : undefined) : null
     const reg = await loadRegistry($)
     const entries = Object.values(reg.entries)
-    const mine = entries.filter(x => !recipes.some(r => r.service === x.service && !r.environments['*']))
+    // 회사 제공 항목 아래에 보이는 것은 빼고, 나머지는 모두 '내가 추가' 에 보인다
+    const mine = entries.filter(x => !recipes.some(r => r.scope !== 'org' && r.service === x.service && (r.environments[x.env] || r.environments['*'])))
+    const saved = (x: SecretEntry, name: string) => (
+      <Box key={`${x.service}/${x.env}`} flexDirection="row" justifyContent="space-between" alignItems="center">
+        <Box flexDirection="column" flexShrink={1}>
+          <Text weight="medium">{name}</Text>
+          <Text size="footnote" dimColor wrap="truncate-end">{x.hosts.join(', ')}</Text>
+        </Box>
+        <Box flexDirection="row" gap={1}>
+          <Button key={`reset-${x.service}-${x.env}`} plain label="교체" onPress={() => void replace($, x.service, x.env)} />
+          <Button key={`del-${x.service}-${x.env}`} plain label="삭제" onPress={() => void remove($, x.service, x.env)} />
+        </Box>
+      </Box>
+    )
     return (
       <Box flexDirection="column">
         {card(els, 'company', '회사 제공', recipes.map(r => (
@@ -629,9 +642,12 @@ export async function renderTab($: EngineInterface, els: Els, tab: string, memor
               : Object.keys(r.environments).map(env => {
                 if (env === '*') {
                   return (
-                    <Box key={`${r.service}-any`} flexDirection="row" justifyContent="space-between" alignItems="center">
-                      <Text size="footnote" dimColor>주소가 사람마다 다름</Text>
-                      <Button key={`set-${r.service}-any`} plain label="+ 등록" onPress={() => void startForm($, { recipe: true, service: r.service })} />
+                    <Box key={`${r.service}-any`} flexDirection="column">
+                      {entries.filter(x => x.service === r.service && !r.environments[x.env]).map(x => saved(x, x.env))}
+                      <Box flexDirection="row" justifyContent="space-between" alignItems="center">
+                        <Text size="footnote" dimColor>주소를 직접 넣어 등록</Text>
+                        <Button key={`set-${r.service}-any`} plain label="+ 등록" onPress={() => void startForm($, { recipe: true, service: r.service })} />
+                      </Box>
                     </Box>
                   )
                 }
@@ -652,18 +668,7 @@ export async function renderTab($: EngineInterface, els: Els, tab: string, memor
             {formOf(r.service)}
           </Box>
         )))}
-        {card(els, 'mine', '내가 추가', mine.length || formOf() ? [...mine.map(x => (
-          <Box key={`${x.service}/${x.env}`} flexDirection="row" justifyContent="space-between" alignItems="center">
-            <Box flexDirection="column" flexShrink={1}>
-              <Text weight="medium">{x.service} · {x.env}</Text>
-              <Text size="footnote" dimColor wrap="truncate-end">{x.hosts.join(', ')}</Text>
-            </Box>
-            <Box flexDirection="row" gap={1}>
-              <Button key={`reset-${x.service}-${x.env}`} plain label="교체" onPress={() => void replace($, x.service, x.env)} />
-              <Button key={`del-${x.service}-${x.env}`} plain label="삭제" onPress={() => void remove($, x.service, x.env)} />
-            </Box>
-          </Box>
-        )), formOf()] : <Text size="footnote" dimColor>없음</Text>,
+        {card(els, 'mine', '내가 추가', mine.length || formOf() ? [...mine.map(x => saved(x, `${x.service} · ${x.env}`)), formOf()] : <Text size="footnote" dimColor>없음</Text>,
         form && !form.recipe ? null : <Button key="new-secret" plain label="+ 추가" onPress={() => void startForm($, { recipe: false })} />)}
         <Text size="footnote" dimColor>값은 Mac 입력창으로만 받고 키체인에만 둡니다.</Text>
         {foot}
@@ -775,14 +780,17 @@ function secretFormView($: EngineInterface, els: Els, form: SecretForm, recipe?:
   if (!step) return null
   const send = (v: string) => void submitStep($, step, v)
   const param = step.startsWith('param:') ? recipe?.params?.[step.slice(6)] : undefined
-  const choices: [string, string][] | undefined = step === 'method' ? METHODS : param?.options?.map(o => [o, o])
+  const choices: [string, string][] | undefined = step === 'method' ? METHODS
+    : step === 'env' && recipe && !recipe.environments['*'] ? Object.keys(recipe.environments).map(o => [o, o])
+    : param?.options?.map(o => [o, o])
   const ask: Record<string, [string, string]> = {
     service: ['이름', '예: my-api'],
     env: ['구분할 이름', recipe?.service === 'elasticsearch' ? '클러스터 이름, 예: korea-shop' : '예: prod'],
-    hosts: ['키를 보낼 주소', '예: api.example.com (여러 개는 쉼표로)'],
+    hosts: ['키가 전송될 서버 주소', recipe?.service === 'elasticsearch' ? '예: abc123.us-east-1.aws.elastic-cloud.com' : '예: api.example.com'],
     authName: form.method === 'query' ? ['파라미터 이름', '예: key'] : ['헤더 이름', '예: X-API-Key'],
   }
   const [label, placeholder] = param ? [param.label, ''] : ask[step] ?? ['인증 방식', '']
+  const hint = step === 'hosts' ? '이름이 아니라 https 로 접속하는 주소입니다. 여기 적은 주소로만 키를 보냅니다. 여러 개는 쉼표로 나눕니다.' : undefined
   const done = [form.service, form.env, form.hosts?.join(', ')].filter(Boolean).join(' · ')
   const title = recipe?.title ?? '인증정보'
   return (
@@ -798,6 +806,7 @@ function secretFormView($: EngineInterface, els: Els, form: SecretForm, recipe?:
           </Box>
         )
         : <Input key={`secret-${step}`} label={label} placeholder={placeholder} autoFocus onSubmit={send} />}
+      {hint ? <Text size="footnote" dimColor>{hint}</Text> : null}
       {form.error ? <Text size="footnote" color="error">{form.error}</Text> : null}
       <Text size="footnote" dimColor>키 값은 여기에 넣지 마세요. 마지막에 Mac 입력창이 따로 뜹니다.</Text>
       <Box flexDirection="row" gap={1}>
