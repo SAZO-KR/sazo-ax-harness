@@ -237,7 +237,11 @@ test('등록 폼: 이미 있는 이름 · 회사 이름은 덮어쓰지 않고, 
   const known = { recipes: { 'sazo-api': JSON.parse(RECIPE) }, reg: { version: 1 as const, entries: { 'my-api/default': {} as never } } }
   const empty = { recipe: false }
   expect(fillStep(empty, 'service', 'my-api', known).service).toBe(undefined)
-  expect(fillStep(empty, 'service', 'sazo-api', known).service).toBe(undefined)
+  // 회사 제공 이름은 그 등록 절차로 넘어간다. 회사 키는 등록하지 않는다
+  expect(fillStep({ recipe: false, error: 'x' }, 'service', 'sazo-api', known)).toEqual({ recipe: true, service: 'sazo-api' })
+  expect(fillStep(empty, 'service', 'pg', { ...known, recipes: { pg: JSON.parse(ORG) } }).service).toBe(undefined)
+  expect(fillStep({ recipe: true, service: 'sazo-api' }, 'env', 'dev', known).env).toBe(undefined)
+  expect(fillStep({ recipe: true, service: 'sazo-api' }, 'env', 'qa', known).env).toBe('qa')
   const bad = fillStep(empty, 'service', SECRET, known)
   expect(bad.service).toBe(undefined)
   expect(JSON.stringify(bad)).not.toContain(SECRET)
@@ -307,6 +311,30 @@ test('인증 탭: 회사 서비스는 모자란 값만 묻는다 (도메인 타�
   await settle()
   expect(w.keychain['es/korea-shop/token']).toBe(SECRET)
   expect(prompts).toEqual([])
+  await pane.unmount()
+})
+
+test('인증 탭: + 추가 에 회사 서비스 이름을 넣으면 회사 등록으로 넘어가고, 그 항목 아래에 보인다', async ($, on) => {
+  const w = world()
+  const { pane } = await openSecretTab($, on, w)
+  await pane.press({ key: 'new-secret' })
+  await pane.input({ key: 'secret-service', text: 'es', kind: 'submit' })
+  await pane.input({ key: 'secret-env', text: 'japan-shop', kind: 'submit' })
+  expect(await pane.find({ type: 'Text', text: /여기 적은 주소로만 키를 보냅니다/ })).toBeTruthy()
+  await pane.input({ key: 'secret-hosts', text: 'es.example.com', kind: 'submit' })
+  await settle()
+  expect(w.keychain['es/japan-shop/token']).toBe(SECRET)
+  expect(await pane.find({ type: 'Text', text: /^japan-shop$/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /es · japan-shop/ })).toBeFalsy() // '내가 추가' 에는 없다
+  expect(await pane.find({ key: 'reset-es-japan-shop' })).toBeTruthy()
+  await pane.press({ key: 'del-es-japan-shop' })
+  await settle()
+  expect(w.keychain).toEqual({})
+  // 환경이 정해진 서비스는 버튼으로 고른다
+  await pane.press({ key: 'new-secret' })
+  await pane.input({ key: 'secret-service', text: 'sazo-api', kind: 'submit' })
+  await pane.press({ key: 'pick-qa' })
+  expect(await pane.find({ key: 'secret-param:domain_type' })).toBeTruthy()
   await pane.unmount()
 })
 
